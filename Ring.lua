@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.2 - Radial rings
+-- Handheld Helper v0.4.3 - Radial rings
 --
 -- Press and hold a ring button (touch, mouse or a key binding), slide onto a
 -- slot and let go to use it. Let go on the button itself (or near the middle)
@@ -27,7 +27,10 @@ local ADDON, ns = ...
 local MAX_SLOTS = 10
 local MAX_RINGS = 5
 local CFG = {
-    buttonSize = 64,   -- ring button
+    buttonSize = 64,   -- ring button, default (each ring can change it: 40 - 112)
+    minButton  = 40,
+    maxButton  = 112,
+    buttonStep = 8,
     slotSize   = 64,
     slotGap    = 14,
     radius     = 135,  -- minimum ring radius, grows if needed
@@ -192,6 +195,10 @@ local function RingName(i)
     return db[i] and db[i].name or ("Ring " .. i)
 end
 
+local function ButtonSize(i)
+    return db[i] and db[i].buttonSize or CFG.buttonSize
+end
+
 local function RingIcon(i)
     return db[i] and db[i].icon or BUTTON_ICONS[i] or BUTTON_ICONS[1]
 end
@@ -281,6 +288,7 @@ local SNIPPET = [=[
 ]=]
 
 local header   -- one secure header wraps all ring buttons
+local ResizeActionButton   -- defined with StyleAsActionButton below
 
 ---------------------------------------------------------------------------
 -- Ring object
@@ -321,7 +329,7 @@ function Ring:PositionRing()
     ring:SetSize(size, size)
     ring:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx, cy)
     -- Held hit area: covers the ring even when the ring had to shift away from the button.
-    button:SetAttribute("hh-size", CFG.buttonSize)
+    button:SetAttribute("hh-size", ButtonSize(self.index))
     button:SetAttribute("hh-bigsize", math.ceil((size + 2 * edge) / s))
 end
 
@@ -362,10 +370,15 @@ function Ring:Layout()
     self:PositionRing()
 end
 
+function Ring:SizeButton()
+    if InCombatLockdown() then return end
+    ResizeActionButton(self.button, ButtonSize(self.index))
+end
+
 function Ring:PlaceButton()
     local button = self.button
     button:ClearAllPoints()
-    button:SetSize(CFG.buttonSize, CFG.buttonSize)
+    self:SizeButton()
     local p = HandheldHelperDB.ringButtons and HandheldHelperDB.ringButtons[self.index]
     if p then
         button:SetPoint("CENTER", UIParent, "CENTER", p[1], p[2])
@@ -417,6 +430,7 @@ function Ring:Apply()
     button:SetAttribute("hh-editing", self.editing or nil)
     button:SetAttribute("hh-unlocked", unlocked or nil)
     button.icon:SetTexture(RingIcon(self.index))
+    self:SizeButton()
     button.badge:SetText(#db > 1 and self.index or "")
     button.label:SetShown(unlocked or self.editing)
     self:Layout()
@@ -437,6 +451,8 @@ function Ring:SetEditing(on)
     self.hint:SetShown(on)
     self.title:SetShown(on)
     self.iconBtn:SetShown(on)
+    self.smallerBtn:SetShown(on)
+    self.biggerBtn:SetShown(on)
     self.title:SetText(RingName(self.index))
     self:Apply()
     if on then self.frame:Show() else self.frame:Hide() end
@@ -619,6 +635,15 @@ local function StyleAsActionButton(b, size)
     hl:SetBlendMode("ADD")
     hl:SetSize(size, size)
     hl:SetPoint("CENTER")
+    b.hl = hl
+end
+
+-- Resize a button made by StyleAsActionButton (art is centred, fixed size).
+function ResizeActionButton(b, size)
+    b:SetSize(size, size)
+    b.icon:SetSize(size, size)
+    b.border:SetSize(size * 1.82, size * 1.82)
+    b.hl:SetSize(size, size)
 end
 
 function Ring:ShowSlotTooltip(slot)
@@ -773,6 +798,20 @@ local function NewRing(index)
     R.iconBtn:SetScript("OnClick", function() ChooseIcon(R.index) end)
     R.iconBtn:Hide()
 
+    -- Button size, right in edit mode so you can see it change.
+    R.smallerBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
+    R.smallerBtn:SetSize(40, 32)
+    R.smallerBtn:SetPoint("RIGHT", R.iconBtn, "LEFT", -6, 0)
+    R.smallerBtn:SetText("-")
+    R.smallerBtn:SetScript("OnClick", function() ns.Ring.ChangeButtonSize(R.index, -CFG.buttonStep) end)
+    R.smallerBtn:Hide()
+    R.biggerBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
+    R.biggerBtn:SetSize(40, 32)
+    R.biggerBtn:SetPoint("LEFT", R.iconBtn, "RIGHT", 6, 0)
+    R.biggerBtn:SetText("+")
+    R.biggerBtn:SetScript("OnClick", function() ns.Ring.ChangeButtonSize(R.index, CFG.buttonStep) end)
+    R.biggerBtn:Hide()
+
     -- The button you hold. Ring 1 keeps its old name so an existing key binding still works.
     local name = index == 1 and "HandheldHelperRingButton" or ("HandheldHelperRingButton" .. index)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
@@ -867,6 +906,24 @@ ns.Ring = { MAX_RINGS = MAX_RINGS, MAX_SLOTS = MAX_SLOTS }
 function ns.Ring.Count() return db and #db or 0 end
 function ns.Ring.Name(i) return RingName(i) end
 function ns.Ring.Icon(i) return RingIcon(i) end
+function ns.Ring.ButtonSize(i) return ButtonSize(i) end
+
+-- delta in UI units; returns the new size.
+function ns.Ring.ChangeButtonSize(i, delta)
+    if not db[i] then return end
+    if InCombatLockdown() then
+        Print("can't resize a ring button in combat.")
+        return ButtonSize(i)
+    end
+    local size = math.min(math.max(ButtonSize(i) + delta, CFG.minButton), CFG.maxButton)
+    db[i].buttonSize = size ~= CFG.buttonSize and size or nil
+    if objs[i] then
+        objs[i]:SizeButton()
+        objs[i]:PositionRing()
+    end
+    if ns.Settings and ns.Settings.Refresh then ns.Settings.Refresh() end
+    return size
+end
 function ns.Ring.ChooseIcon(i) ChooseIcon(i) end
 
 function ns.Ring.ToggleEdit(i)

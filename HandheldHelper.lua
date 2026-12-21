@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.2 - Big chat
+-- Handheld Helper v0.4.3 - Big chat
 -- (Radial ring: Ring.lua, touch tooltips: TouchTips.lua, bag tidy: Bags.lua,
 -- map zoom: Map.lua, "Add to ring" in the gamepad item menu: ItemMenu.lua,
 -- settings page: Settings.lua)

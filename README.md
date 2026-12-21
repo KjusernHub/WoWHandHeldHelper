@@ -15,7 +15,7 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 ### Radial rings
 - Up to **5 rings**, each with up to **10 slots** around its own button. Hold the button, move your finger or pointer to a slot and let go to use it.
 - Drag spells from the spellbook, items from your bags, mounts and macros onto a ring, or use **Add to ring** from the gamepad item menu (Y on a bag item).
-- Pick an icon for each ring, and drag its button anywhere in edit mode.
+- Pick an icon for each ring, set its button size (40 to 112, default 64), and drag its button anywhere in edit mode.
 - Big, easy-to-read cooldown numbers and item counts.
 - Built on Blizzard's secure action buttons, so the rings work in combat. They can only be edited out of combat.
 - Ring contents are saved per character.
@@ -32,7 +32,7 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 | Command | What it does |
 | --- | --- |
 | `/hh` | Toggle big chat |
-| `/hh settings` | Open settings (rings, names, icons). Also under Options > AddOns |
+| `/hh settings` | Open settings (rings, names, icons, button size). Also under Options > AddOns |
 | `/hh edit [n]` | Edit ring n (or right-click a ring button) |
 | `/hh addring` | Add another ring |
 | `/hh clearring [n]` | Empty ring n |
