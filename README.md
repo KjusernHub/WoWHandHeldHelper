@@ -12,28 +12,41 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 - Your normal chat layout is restored when the chat closes (Escape, cancel or send).
 - Uses Blizzard's own chat frame. No custom chat window.
 
-### Radial ring
-- Up to **10 slots** around a single button. Hold the button, move your finger or pointer to a slot and let go to use it.
-- Drag spells from the spellbook, items from your bags, mounts and macros onto the ring.
+### Radial rings
+- Up to **5 rings**, each with up to **10 slots** around its own button. Hold the button, move your finger or pointer to a slot and let go to use it.
+- Drag spells from the spellbook, items from your bags, mounts and macros onto a ring, or use **Add to ring** from the gamepad item menu (Y on a bag item).
+- Pick an icon for each ring, and drag its button anywhere in edit mode.
 - Big, easy-to-read cooldown numbers and item counts.
-- Built on Blizzard's secure action buttons, so it works in combat. The ring can only be edited out of combat.
+- Built on Blizzard's secure action buttons, so the rings work in combat. They can only be edited out of combat.
 - Ring contents are saved per character.
+
+### Touch tooltips
+- A **?** button turns on a tooltip mode: hold anything (action bar, buffs, spellbook, bag items) to see a large tooltip without using it. Tap **?** or press Escape to turn it off.
+
+### Bags and map
+- Hides the bag icons in the combined bag so gamepad navigation only lands on items (`/hh bagicons` toggles this).
+- **+** and **-** zoom buttons on the world map, with one-finger dragging while zoomed in.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `/hh` | Toggle big chat |
-| `/hh edit` | Edit the radial ring (or right-click the ring button) |
+| `/hh settings` | Open settings (rings, names, icons). Also under Options > AddOns |
+| `/hh edit [n]` | Edit ring n (or right-click a ring button) |
+| `/hh addring` | Add another ring |
+| `/hh clearring [n]` | Empty ring n |
+| `/hh tips` | Toggle touch tooltips |
+| `/hh bagicons` | Show or hide bag icons in the combined bag |
 | `/hh unlock` / `/hh lock` | Move the buttons |
 | `/hh reset` | Reset button positions |
-| `/hh clearring` | Empty the ring |
 | `/hh help` | List commands |
 
 Optional key bindings are available under **Key Bindings > Handheld Helper**. The addon never sets bindings for you.
 
 ## Known limitations
 - Picking a ring slot uses the pointer or touch position. Selecting slots with the gamepad stick alone is not supported yet.
+- Two-finger pinch zoom on the map only works if Windows turns it into Ctrl+scroll; the +/- buttons always work.
 
 ## Installation
 Install with the CurseForge app, or download the zip and extract the `HandheldHelper` folder into the `Interface/AddOns/` folder of your WoW Forever client.

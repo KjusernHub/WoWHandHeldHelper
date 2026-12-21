@@ -1,20 +1,23 @@
--- Handheld Helper v0.2.0 - Radial ring
+-- Handheld Helper v0.4.2 - Radial rings
 --
--- Press and hold the ring button (touch, mouse or a key binding), slide onto a
+-- Press and hold a ring button (touch, mouse or a key binding), slide onto a
 -- slot and let go to use it. Let go on the button itself (or near the middle)
--- to cancel. Up to 10 slots: spells, items, mounts, companions and macros.
+-- to cancel. Up to 10 slots per ring: spells, items, mounts, companions and
+-- macros. You can have up to 5 rings, each with its own button.
 --
 -- How it stays combat-safe:
---   * The ring button is a SecureActionButton. Its OnClick is wrapped by a
+--   * Each ring button is a SecureActionButton. Its OnClick is wrapped by a
 --     secure snippet: press shows the ring, release works out which slot the
 --     cursor is pointing at and copies that slot's action into the button's
 --     own "type"/"spell"/"item"/"macro" attributes just before Blizzard's
 --     secure code runs it. That all happens in the restricted environment,
 --     so it works in combat.
---   * What is IN the ring (and where the slots sit) can only change out of
+--   * What is IN a ring (and where the slots sit) can only change out of
 --     combat. Edit mode closes itself when combat starts.
---   * We never touch your key bindings. The ring shows up under
---     Key Bindings > Handheld Helper if you want to bind it yourself.
+--   * Secure frames can't be deleted, so a removed ring's frames are just
+--     hidden and reused if you add a ring again.
+--   * We never touch your key bindings. The rings show up under
+--     Key Bindings > Handheld Helper if you want to bind them yourself.
 
 local ADDON, ns = ...
 
@@ -22,6 +25,7 @@ local ADDON, ns = ...
 -- Config
 ---------------------------------------------------------------------------
 local MAX_SLOTS = 10
+local MAX_RINGS = 5
 local CFG = {
     buttonSize = 64,   -- ring button
     slotSize   = 64,
@@ -30,10 +34,16 @@ local CFG = {
     deadZone   = 45,   -- release this close to the centre = cancel
     cdFontSize = 26,   -- big cooldown text
     countFont  = 16,
-    throttle   = 0.1,  -- seconds between cooldown refreshes while the ring is open
+    throttle   = 0.1,  -- seconds between cooldown refreshes while a ring is open
 }
 
-local BUTTON_ICON = "Interface\\Icons\\INV_Misc_Rune_01"
+local BUTTON_ICONS = {
+    "Interface\\Icons\\INV_Misc_Rune_01",
+    "Interface\\Icons\\INV_Misc_Bag_08",
+    "Interface\\Icons\\INV_Misc_Book_09",
+    "Interface\\Icons\\INV_Misc_Gear_01",
+    "Interface\\Icons\\INV_Misc_Note_01",
+}
 local PREFIX = "|cff33ff99Handheld Helper:|r "
 
 local function Print(msg) print(PREFIX .. msg) end
@@ -97,8 +107,6 @@ end
 ---------------------------------------------------------------------------
 -- Slot entries: { kind = "spell"|"item"|"macro", id = number, name = string }
 ---------------------------------------------------------------------------
-local data   -- HandheldHelperCharDB.ring, per character (spells are class-specific)
-
 local function EntryName(e)
     if not e then return nil end
     if e.kind == "spell" then return SpellName(e.id) or e.name end
@@ -123,7 +131,9 @@ local function EntryCooldown(e)
 end
 
 local function SameEntry(a, b)
-    return a and b and a.kind == b.kind and a.id == b.id and a.name == b.name
+    if not (a and b) or a.kind ~= b.kind then return false end
+    if a.kind == "macro" then return a.name == b.name end
+    return a.id == b.id
 end
 
 -- Turn whatever is on the cursor into an entry (nil if unsupported).
@@ -170,24 +180,34 @@ local function PickupEntry(e)
 end
 
 ---------------------------------------------------------------------------
--- Frames
+-- Saved data
+--   HandheldHelperCharDB.rings = { { name = "Ring 1", slots = { [1..10] = entry } }, ... }
+--   HandheldHelperDB.ringButtons = { [ringIndex] = { x, y } }  (offset from screen centre)
 ---------------------------------------------------------------------------
-local button  -- HandheldHelperRingButton (secure)
-local ring    -- secure container, shown/hidden by the secure snippet
-local visual  -- insecure child of ring: hover highlight, cooldown text
-local slots = {}
-local doneBtn, hint, centerLabel
+local db       -- HandheldHelperCharDB.rings (per character: spells are class-specific)
+local objs = {}        -- ring index -> frames/state (created on demand, never destroyed)
+local editingObj       -- the ring currently in edit mode, if any
 
-local editing = false
-local unlocked = false
-local layoutAngles = {}   -- slot index -> angle (radians, clockwise from top)
-local shownOrder = {}     -- position k -> slot index (normal mode)
-local radius = CFG.radius
-local pendingApply = false
-local dragging            -- { from = slotIndex, entry = entry } while moving a slot in edit mode
+local function RingName(i)
+    return db[i] and db[i].name or ("Ring " .. i)
+end
+
+local function RingIcon(i)
+    return db[i] and db[i].icon or BUTTON_ICONS[i] or BUTTON_ICONS[1]
+end
+
+local function ChooseIcon(i)
+    if not ns.IconPicker or not db[i] then return end
+    ns.IconPicker.Open("Choose an icon for " .. RingName(i), RingIcon(i), function(icon)
+        if not db[i] then return end
+        db[i].icon = icon   -- nil = back to the default
+        if objs[i] then objs[i].button.icon:SetTexture(RingIcon(i)) end
+        if ns.Settings and ns.Settings.Refresh then ns.Settings.Refresh() end
+    end)
+end
 
 ---------------------------------------------------------------------------
--- Secure snippet on the ring button
+-- Secure snippet on each ring button
 ---------------------------------------------------------------------------
 local SNIPPET = [=[
     local ring = self:GetFrameRef("ring")
@@ -260,28 +280,43 @@ local SNIPPET = [=[
     return "LeftButton"
 ]=]
 
+local header   -- one secure header wraps all ring buttons
+
 ---------------------------------------------------------------------------
--- Layout & secure attributes (out of combat only)
+-- Ring object
 ---------------------------------------------------------------------------
-local function Filled()
-    local list = {}
-    for i = 1, MAX_SLOTS do
-        if data[i] then list[#list + 1] = i end
+local Ring = {}
+Ring.__index = Ring
+
+local unlocked = false
+
+function Ring:Slots()
+    local r = db[self.index]
+    return r and r.slots
+end
+
+function Ring:Filled()
+    local list, data = {}, self:Slots()
+    if data then
+        for i = 1, MAX_SLOTS do
+            if data[i] then list[#list + 1] = i end
+        end
     end
     return list
 end
 
-local function PositionRing()
+function Ring:PositionRing()
     -- Centre the ring on the button, nudged so the whole circle stays on screen.
+    local button, ring = self.button, self.frame
     local bx, by = button:GetCenter()
     if not bx then return end
     local s = button:GetEffectiveScale() / UIParent:GetEffectiveScale()
     bx, by = bx * s, by * s
-    local edge = radius + CFG.slotSize * 0.75
+    local edge = self.radius + CFG.slotSize * 0.75
     local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
     local cx = math.min(math.max(bx, edge), sw - edge)
     local cy = math.min(math.max(by, edge), sh - edge)
-    local size = 2 * (radius + CFG.slotSize) + 240   -- big, so a long drag past the slots still counts
+    local size = 2 * (self.radius + CFG.slotSize) + 240   -- big, so a long drag past the slots still counts
     ring:ClearAllPoints()
     ring:SetSize(size, size)
     ring:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx, cy)
@@ -290,54 +325,76 @@ local function PositionRing()
     button:SetAttribute("hh-bigsize", math.ceil((size + 2 * edge) / s))
 end
 
-local function RefreshSlotVisual(i)
-    local slot, e = slots[i], data[i]
-    slot.icon:SetTexture(EntryIcon(e) or (editing and "Interface\\Buttons\\UI-EmptySlot-Disabled") or nil)
-    slot.icon:SetShown(e ~= nil or editing)
+function Ring:RefreshSlotVisual(i)
+    local slot, data = self.slots[i], self:Slots()
+    local e = data and data[i]
+    slot.icon:SetTexture(EntryIcon(e) or (self.editing and "Interface\\Buttons\\UI-EmptySlot-Disabled") or nil)
+    slot.icon:SetShown(e ~= nil or self.editing)
     slot.icon:SetDesaturated(false)
     ClearCooldown(slot.cd)
     slot.cdText:SetText("")
     slot.count:SetText("")
 end
 
-local function Layout()
-    -- Which slots are visible, and at what angle.
+function Ring:Layout()
     local list
-    if editing then
+    if self.editing then
         list = {}
         for i = 1, MAX_SLOTS do list[i] = i end
     else
-        list = Filled()
+        list = self:Filled()
     end
     local n = #list
     local need = n * (CFG.slotSize + CFG.slotGap) / (2 * math.pi)
-    radius = math.max(CFG.radius, need)
+    self.radius = math.max(CFG.radius, need)
 
-    wipe(layoutAngles)
-    wipe(shownOrder)
-    for i = 1, MAX_SLOTS do slots[i]:Hide() end
+    wipe(self.shownOrder)
+    for i = 1, MAX_SLOTS do self.slots[i]:Hide() end
     for k, i in ipairs(list) do
         local ang = (k - 1) * 2 * math.pi / n
-        layoutAngles[i] = ang
-        shownOrder[k] = i
-        local slot = slots[i]
+        self.shownOrder[k] = i
+        local slot = self.slots[i]
         slot:ClearAllPoints()
-        slot:SetPoint("CENTER", ring, "CENTER", radius * math.sin(ang), radius * math.cos(ang))
-        RefreshSlotVisual(i)
+        slot:SetPoint("CENTER", self.frame, "CENTER", self.radius * math.sin(ang), self.radius * math.cos(ang))
+        self:RefreshSlotVisual(i)
         slot:Show()
     end
-    PositionRing()
+    self:PositionRing()
 end
 
--- Push the ring contents into the secure button's attributes.
-local function Apply()
+function Ring:PlaceButton()
+    local button = self.button
+    button:ClearAllPoints()
+    button:SetSize(CFG.buttonSize, CFG.buttonSize)
+    local p = HandheldHelperDB.ringButtons and HandheldHelperDB.ringButtons[self.index]
+    if p then
+        button:SetPoint("CENTER", UIParent, "CENTER", p[1], p[2])
+    else
+        -- Right thumb. Extra rings line up to the left of the first one.
+        button:SetPoint("CENTER", UIParent, "RIGHT", -210 - (self.index - 1) * 90, -80)
+    end
+end
+
+-- Push the ring contents into the secure button's attributes. Out of combat only.
+function Ring:Apply()
     if InCombatLockdown() then
-        pendingApply = true
+        self.pendingApply = true
         return
     end
-    pendingApply = false
+    self.pendingApply = false
+    local button = self.button
 
-    local list = Filled()
+    if not db[self.index] then
+        -- Removed ring: park it.
+        if self.editing then self:SetEditing(false) end
+        button:SetAttribute("hh-n", 0)
+        self.frame:Hide()
+        button:Hide()
+        return
+    end
+    button:Show()
+
+    local data, list = self:Slots(), self:Filled()
     for i = 1, MAX_SLOTS do
         local e = data[i]
         local t, spell, item, macro
@@ -357,36 +414,44 @@ local function Apply()
     end
     button:SetAttribute("hh-n", #list)
     button:SetAttribute("hh-deadzone", CFG.deadZone)
-    button:SetAttribute("hh-editing", editing or nil)
+    button:SetAttribute("hh-editing", self.editing or nil)
     button:SetAttribute("hh-unlocked", unlocked or nil)
-    Layout()
+    button.icon:SetTexture(RingIcon(self.index))
+    button.badge:SetText(#db > 1 and self.index or "")
+    button.label:SetShown(unlocked or self.editing)
+    self:Layout()
 end
 
----------------------------------------------------------------------------
--- Edit mode
----------------------------------------------------------------------------
-local function SetEditing(on)
-    if on == editing then return end
+function Ring:SetEditing(on)
+    if on == self.editing then return end
     if InCombatLockdown() then
-        if on then Print("can't edit the ring in combat.") end
+        if on then Print("can't edit a ring in combat.") end
         return
     end
-    editing = on
-    dragging = nil
-    doneBtn:SetShown(on)
-    hint:SetShown(on)
-    Apply()
-    if on then ring:Show() else ring:Hide() end
+    if on and not db[self.index] then return end
+    if on and editingObj and editingObj ~= self then editingObj:SetEditing(false) end
+    self.editing = on
+    editingObj = on and self or (editingObj ~= self and editingObj or nil)
+    self.dragging = nil
+    self.doneBtn:SetShown(on)
+    self.hint:SetShown(on)
+    self.title:SetShown(on)
+    self.iconBtn:SetShown(on)
+    self.title:SetText(RingName(self.index))
+    self:Apply()
+    if on then self.frame:Show() else self.frame:Hide() end
 end
 
-local function DropOn(i)
-    if not editing or InCombatLockdown() then return end
+function Ring:DropOn(i)
+    if not self.editing or InCombatLockdown() then return end
+    local data = self:Slots()
     local new, unsupported = EntryFromCursor()
+    local dragging = self.dragging
     if dragging and (not new or SameEntry(new, dragging.entry)) then
         new = dragging.entry
     end
     if not new then
-        if unsupported then Print("that can't go in the ring (" .. unsupported .. ").") end
+        if unsupported then Print("that can't go in a ring (" .. unsupported .. ").") end
         return
     end
     ClearCursor()
@@ -399,41 +464,91 @@ local function DropOn(i)
             PickupEntry(old)              -- like action bars: the old one goes on the cursor
         end
     end
-    dragging = nil
-    Apply()
+    self.dragging = nil
+    self:Apply()
 end
 
-local function AddToFirstFree()
+function Ring:AddToFirstFree()
     if InCombatLockdown() then
-        Print("can't edit the ring in combat.")
+        Print("can't edit a ring in combat.")
         return
     end
+    local data = self:Slots()
     for i = 1, MAX_SLOTS do
         if not data[i] then
-            SetEditing(true)
-            DropOn(i)
+            self:SetEditing(true)
+            self:DropOn(i)
             return
         end
     end
-    Print("the ring is full (10 slots). Drag something out first.")
+    Print(RingName(self.index) .. " is full (10 slots). Drag something out first.")
+end
+
+-- Used by the item menu: add without opening edit mode. Returns true on success.
+function Ring:AddEntry(entry)
+    if InCombatLockdown() then
+        Print("can't edit a ring in combat.")
+        return
+    end
+    local data = self:Slots()
+    for i = 1, MAX_SLOTS do
+        if SameEntry(data[i], entry) then
+            Print((EntryName(entry) or "That") .. " is already in " .. RingName(self.index) .. ".")
+            return
+        end
+    end
+    for i = 1, MAX_SLOTS do
+        if not data[i] then
+            data[i] = entry
+            self:Apply()
+            Print("added " .. (EntryName(entry) or "it") .. " to " .. RingName(self.index) .. ".")
+            return true
+        end
+    end
+    Print(RingName(self.index) .. " is full (10 slots). Remove something first.")
+end
+
+function Ring:RemoveEntry(entry)
+    if InCombatLockdown() then
+        Print("can't edit a ring in combat.")
+        return
+    end
+    local data = self:Slots()
+    for i = 1, MAX_SLOTS do
+        if SameEntry(data[i], entry) then
+            data[i] = nil
+            self:Apply()
+            Print("removed " .. (EntryName(entry) or "it") .. " from " .. RingName(self.index) .. ".")
+            return true
+        end
+    end
+end
+
+function Ring:Contains(entry)
+    local data = self:Slots()
+    if not data then return false end
+    for i = 1, MAX_SLOTS do
+        if SameEntry(data[i], entry) then return true end
+    end
+    return false
 end
 
 ---------------------------------------------------------------------------
 -- Hover highlight + cooldowns (insecure, purely visual)
 ---------------------------------------------------------------------------
-local function HoveredSlot()
-    if editing then return nil end
-    local n = #shownOrder
+function Ring:HoveredSlot()
+    if self.editing then return nil end
+    local n = #self.shownOrder
     if n == 0 then return nil end
     local x, y = GetCursorPosition()
-    local s = ring:GetEffectiveScale()
-    local cx, cy = ring:GetCenter()
+    local s = self.frame:GetEffectiveScale()
+    local cx, cy = self.frame:GetCenter()
     local dx, dy = x / s - cx, y / s - cy
     if dx * dx + dy * dy < CFG.deadZone * CFG.deadZone then return nil end
     local ang = math.atan2(dx, dy)
     if ang < 0 then ang = ang + 2 * math.pi end
     local k = math.floor(ang / (2 * math.pi / n) + 0.5) % n + 1
-    return shownOrder[k]
+    return self.shownOrder[k]
 end
 
 local function FormatCooldown(sec)
@@ -443,11 +558,13 @@ local function FormatCooldown(sec)
     return string.format("%.1f", sec)
 end
 
-local function UpdateSlots()
+function Ring:UpdateSlots()
+    local data = self:Slots()
+    if not data then return end
     local now = GetTime()
-    local hovered = HoveredSlot()
+    local hovered = self:HoveredSlot()
     for i = 1, MAX_SLOTS do
-        local slot, e = slots[i], data[i]
+        local slot, e = self.slots[i], data[i]
         if slot:IsShown() then
             slot.glow:SetShown(i == hovered)
             if e then
@@ -473,10 +590,10 @@ local function UpdateSlots()
             end
         end
     end
-    if editing then
-        centerLabel:SetText("")
+    if self.editing then
+        self.centerLabel:SetText("")
     else
-        centerLabel:SetText(hovered and EntryName(data[hovered]) or "")
+        self.centerLabel:SetText(hovered and EntryName(data[hovered]) or "")
     end
 end
 
@@ -504,8 +621,9 @@ local function StyleAsActionButton(b, size)
     hl:SetPoint("CENTER")
 end
 
-local function ShowSlotTooltip(slot)
-    local e = data[slot.index]
+function Ring:ShowSlotTooltip(slot)
+    local data = self:Slots()
+    local e = data and data[slot.index]
     GameTooltip:SetOwner(slot, "ANCHOR_RIGHT")
     if e and e.kind == "spell" then
         GameTooltip:SetSpellByID(e.id)
@@ -516,17 +634,18 @@ local function ShowSlotTooltip(slot)
     else
         GameTooltip:SetText("Empty slot")
     end
-    if editing then
+    if self.editing then
         GameTooltip:AddLine("Drag here to add. Drag out to move or remove. Right-click to clear.", 1, 1, 1, true)
     end
     GameTooltip:Show()
 end
 
-local function BuildSlot(i)
-    local slot = CreateFrame("Button", nil, visual)
+function Ring:BuildSlot(i)
+    local R = self
+    local slot = CreateFrame("Button", nil, self.visual)
     slot.index = i
     StyleAsActionButton(slot, CFG.slotSize)
-    slot:SetFrameLevel(visual:GetFrameLevel() + 2)
+    slot:SetFrameLevel(self.visual:GetFrameLevel() + 2)
 
     slot.glow = slot:CreateTexture(nil, "OVERLAY")
     slot.glow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
@@ -554,99 +673,112 @@ local function BuildSlot(i)
     slot:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     slot:RegisterForDrag("LeftButton")
     slot:SetScript("OnClick", function(self, mb)
-        if not editing then return end
+        if not R.editing then return end
         if mb == "RightButton" then
             if InCombatLockdown() then return end
-            data[self.index] = nil
-            Apply()
+            R:Slots()[self.index] = nil
+            R:Apply()
         elseif GetCursorInfo() then
-            DropOn(self.index)
+            R:DropOn(self.index)
         end
     end)
-    slot:SetScript("OnReceiveDrag", function(self) DropOn(self.index) end)
+    slot:SetScript("OnReceiveDrag", function(self) R:DropOn(self.index) end)
     slot:SetScript("OnDragStart", function(self)
-        if not editing or InCombatLockdown() or not data[self.index] then return end
+        local data = R:Slots()
+        if not R.editing or InCombatLockdown() or not data[self.index] then return end
         local e = data[self.index]
         data[self.index] = nil
-        dragging = { from = self.index, entry = e }
+        R.dragging = { from = self.index, entry = e }
         PickupEntry(e)
-        RefreshSlotVisual(self.index)
+        R:RefreshSlotVisual(self.index)
     end)
-    slot:SetScript("OnDragStop", function(self)
+    slot:SetScript("OnDragStop", function()
         -- Some things (mounts) can't be put on the cursor. Then we move them ourselves.
-        if not dragging or GetCursorInfo() then return end
+        if not R.dragging or GetCursorInfo() then return end
         for j = 1, MAX_SLOTS do
-            if slots[j]:IsShown() and MouseIsOver(slots[j]) then
-                DropOn(j)
+            if R.slots[j]:IsShown() and MouseIsOver(R.slots[j]) then
+                R:DropOn(j)
                 return
             end
         end
-        dragging = nil   -- dropped outside the ring: removed
-        Apply()
+        R.dragging = nil   -- dropped outside the ring: removed
+        R:Apply()
     end)
-    slot:SetScript("OnEnter", function(self) if editing then ShowSlotTooltip(self) end end)
+    slot:SetScript("OnEnter", function(self) if R.editing then R:ShowSlotTooltip(self) end end)
     slot:SetScript("OnLeave", function() GameTooltip:Hide() end)
     slot:Hide()
-    slots[i] = slot
+    self.slots[i] = slot
 end
 
-local function PlaceButton()
-    button:ClearAllPoints()
-    local p = HandheldHelperDB.ringButton
-    button:SetSize(CFG.buttonSize, CFG.buttonSize)
-    if p then
-        button:SetPoint("CENTER", UIParent, "CENTER", p[1], p[2])
-    else
-        button:SetPoint("CENTER", UIParent, "RIGHT", -210, -80)   -- right thumb
-    end
-end
+local function NewRing(index)
+    local R = setmetatable({
+        index = index,
+        slots = {},
+        shownOrder = {},
+        radius = CFG.radius,
+        editing = false,
+    }, Ring)
 
-local function Build()
     -- Secure container. Big and mouse-transparent; only its children show.
-    ring = CreateFrame("Frame", "HandheldHelperRing", UIParent, "SecureHandlerBaseTemplate")
-    ring:SetFrameStrata("DIALOG")
-    ring:EnableMouse(false)
-    ring:Hide()
+    local frame = CreateFrame("Frame", "HandheldHelperRing" .. index, UIParent, "SecureHandlerBaseTemplate")
+    frame:SetFrameStrata("DIALOG")
+    frame:EnableMouse(false)
+    frame:Hide()
+    R.frame = frame
 
-    visual = CreateFrame("Frame", nil, ring)
+    local visual = CreateFrame("Frame", nil, frame)
     visual:SetAllPoints()
+    R.visual = visual
     local elapsed = 0
-    visual:SetScript("OnShow", function() elapsed = CFG.throttle; UpdateSlots() end)
+    visual:SetScript("OnShow", function() elapsed = CFG.throttle; R:UpdateSlots() end)
     visual:SetScript("OnUpdate", function(_, dt)
         elapsed = elapsed + dt
         if elapsed < CFG.throttle then return end
         elapsed = 0
-        UpdateSlots()
+        R:UpdateSlots()
         -- A drag that ended outside any slot (with nothing on the cursor) removes the entry.
-        if dragging and not GetCursorInfo() and not IsMouseButtonDown("LeftButton") then
-            dragging = nil
-            Apply()
+        if R.dragging and not GetCursorInfo() and not IsMouseButtonDown("LeftButton") then
+            R.dragging = nil
+            R:Apply()
         end
     end)
 
-    centerLabel = visual:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    centerLabel:SetPoint("CENTER", 0, 0)
-    centerLabel:SetWidth(CFG.radius * 1.4)
+    R.centerLabel = visual:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    R.centerLabel:SetPoint("CENTER", 0, 0)
+    R.centerLabel:SetWidth(CFG.radius * 1.4)
 
-    for i = 1, MAX_SLOTS do BuildSlot(i) end
+    for i = 1, MAX_SLOTS do R:BuildSlot(i) end
 
-    doneBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
-    doneBtn:SetSize(90, 36)
-    doneBtn:SetPoint("CENTER")
-    doneBtn:SetText("Done")
-    doneBtn:SetScript("OnClick", function() SetEditing(false) end)
-    doneBtn:Hide()
+    R.doneBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
+    R.doneBtn:SetSize(90, 36)
+    R.doneBtn:SetPoint("CENTER")
+    R.doneBtn:SetText("Done")
+    R.doneBtn:SetScript("OnClick", function() R:SetEditing(false) end)
+    R.doneBtn:Hide()
 
-    hint = visual:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    hint:SetPoint("BOTTOM", doneBtn, "TOP", 0, 10)
-    hint:SetWidth(CFG.radius * 1.4)
-    hint:SetText("Drag spells, items, mounts or macros onto a slot.")
-    hint:Hide()
+    R.hint = visual:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    R.hint:SetPoint("BOTTOM", R.doneBtn, "TOP", 0, 10)
+    R.hint:SetWidth(CFG.radius * 1.4)
+    R.hint:SetText("Drag spells, items, mounts or macros onto a slot. Drag the ring button to move it.")
+    R.hint:Hide()
 
-    -- The button you hold.
-    button = CreateFrame("Button", "HandheldHelperRingButton", UIParent, "SecureActionButtonTemplate")
+    R.title = visual:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    R.title:SetPoint("TOP", R.doneBtn, "BOTTOM", 0, -10)
+    R.title:Hide()
+
+    R.iconBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
+    R.iconBtn:SetSize(120, 32)
+    R.iconBtn:SetPoint("TOP", R.title, "BOTTOM", 0, -8)
+    R.iconBtn:SetText("Change icon")
+    R.iconBtn:SetScript("OnClick", function() ChooseIcon(R.index) end)
+    R.iconBtn:Hide()
+
+    -- The button you hold. Ring 1 keeps its old name so an existing key binding still works.
+    local name = index == 1 and "HandheldHelperRingButton" or ("HandheldHelperRingButton" .. index)
+    local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
+    R.button = button
     StyleAsActionButton(button, CFG.buttonSize)
-    button.icon:SetTexture(BUTTON_ICON)
+    button.icon:SetTexture(RingIcon(index))
     button:SetFrameStrata("HIGH")
     button:SetMovable(true)
     -- Pressed look (the button's own pushed texture would stretch with the hit area).
@@ -657,28 +789,35 @@ local function Build()
     -- Act on release no matter what the ActionButtonUseKeyDown setting is.
     button:SetAttribute("useOnKeyDown", false)
 
+    button.badge = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalLarge")
+    button.badge:SetPoint("TOPLEFT", button.icon, "TOPLEFT", 4, -4)
+
     button.label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     button.label:SetPoint("TOP", button, "BOTTOM", 0, -6)
     button.label:SetText("Drag to move")
     button.label:Hide()
 
-    SecureHandlerSetFrameRef(button, "ring", ring)
-    local header = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
+    SecureHandlerSetFrameRef(button, "ring", frame)
     SecureHandlerWrapScript(button, "OnClick", header, SNIPPET)
 
     -- Called from the secure snippet via CallMethod.
-    function button:ToggleEdit() SetEditing(not editing) end
+    function button:ToggleEdit() R:SetEditing(not R.editing) end
     function button:EmptyHint()
-        Print("the ring is empty. Right-click the ring button, type /hh edit, or drag something onto it.")
+        Print(RingName(R.index) .. " is empty. Right-click its button, use /hh settings, or drag something onto it.")
     end
 
+    -- Move the button: always while its ring is in edit mode, or for all rings after /hh unlock.
     button:SetScript("OnDragStart", function(self)
-        if unlocked and not InCombatLockdown() then
+        if (unlocked or R.editing) and not InCombatLockdown() then
+            if R.editing then R.frame:Hide() end   -- the ring follows once you let go
+            self.moving = true
             self:SetClampedToScreen(true)
             self:StartMoving()
         end
     end)
     button:SetScript("OnDragStop", function(self)
+        if not self.moving then return end
+        self.moving = nil
         self:StopMovingOrSizing()
         if InCombatLockdown() then return end
         self:SetClampedToScreen(false)   -- must stay off: the held hit area is bigger than the screen edge allows
@@ -686,58 +825,144 @@ local function Build()
         local x, y = self:GetCenter()
         local ux, uy = UIParent:GetCenter()
         local s = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
-        HandheldHelperDB.ringButton = { x * s - ux, y * s - uy }
-        PlaceButton()
-        PositionRing()
+        HandheldHelperDB.ringButtons = HandheldHelperDB.ringButtons or {}
+        HandheldHelperDB.ringButtons[R.index] = { x * s - ux, y * s - uy }
+        R:PlaceButton()
+        R:PositionRing()
+        if R.editing then R.frame:Show() end
     end)
-    button:SetScript("OnReceiveDrag", AddToFirstFree)
+    button:SetScript("OnReceiveDrag", function() R:AddToFirstFree() end)
     button:SetScript("OnEnter", function(self)
         -- Carrying something over the button opens edit mode so you can drop it in.
-        if GetCursorInfo() and not InCombatLockdown() then SetEditing(true) end
+        if GetCursorInfo() and not InCombatLockdown() then R:SetEditing(true) end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("Radial ring")
+        GameTooltip:SetText(RingName(R.index))
         GameTooltip:AddLine("Hold, slide to a slot and let go to use it.", 1, 1, 1, true)
-        GameTooltip:AddLine("Right-click or /hh edit to change what's in it.", 1, 1, 1, true)
+        GameTooltip:AddLine("Right-click to change what's in it.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    PlaceButton()
+    R:PlaceButton()
+    objs[index] = R
+    return R
+end
+
+local function ApplyAll()
+    for i = 1, MAX_RINGS do
+        if db[i] and not objs[i] then
+            if InCombatLockdown() then break end
+            NewRing(i)
+        end
+        if objs[i] then objs[i]:Apply() end
+    end
+    if ns.Settings and ns.Settings.Refresh then ns.Settings.Refresh() end
 end
 
 ---------------------------------------------------------------------------
--- Public bits used by the slash command in HandheldHelper.lua
+-- Public API (slash command, settings page, item menu)
 ---------------------------------------------------------------------------
-ns.Ring = {}
+ns.Ring = { MAX_RINGS = MAX_RINGS, MAX_SLOTS = MAX_SLOTS }
 
-function ns.Ring.ToggleEdit() SetEditing(not editing) end
+function ns.Ring.Count() return db and #db or 0 end
+function ns.Ring.Name(i) return RingName(i) end
+function ns.Ring.Icon(i) return RingIcon(i) end
+function ns.Ring.ChooseIcon(i) ChooseIcon(i) end
+
+function ns.Ring.ToggleEdit(i)
+    local R = objs[i or 1]
+    if R then R:SetEditing(not R.editing) end
+end
+
+function ns.Ring.Rename(i, name)
+    if not db[i] then return end
+    name = name and name:match("^%s*(.-)%s*$") or ""
+    db[i].name = name ~= "" and name or ("Ring " .. i)
+    if objs[i] then objs[i].title:SetText(db[i].name) end
+end
+
+function ns.Ring.Add()
+    if InCombatLockdown() then
+        Print("can't add a ring in combat.")
+        return
+    end
+    if #db >= MAX_RINGS then
+        Print("you already have " .. MAX_RINGS .. " rings.")
+        return
+    end
+    local i = #db + 1
+    db[i] = { name = "Ring " .. i, slots = {} }
+    ApplyAll()
+    return i
+end
+
+function ns.Ring.Remove(i)
+    if InCombatLockdown() then
+        Print("can't remove a ring in combat.")
+        return
+    end
+    if not db[i] then return end
+    if #db <= 1 then
+        Print("you need at least one ring. Use Clear to empty it instead.")
+        return
+    end
+    for _, R in pairs(objs) do
+        if R.editing then R:SetEditing(false) end
+    end
+    table.remove(db, i)
+    -- Rings after it move down one place, buttons keep their spots on screen.
+    local pos = HandheldHelperDB.ringButtons
+    if pos then
+        for j = i, MAX_RINGS do pos[j] = pos[j + 1] end
+    end
+    for j = i, MAX_RINGS do
+        if objs[j] then objs[j]:PlaceButton() end
+    end
+    ApplyAll()
+end
+
+function ns.Ring.Clear(i)
+    if InCombatLockdown() then
+        Print("can't edit a ring in combat.")
+        return
+    end
+    i = i or 1
+    if not db[i] then return end
+    wipe(db[i].slots)
+    ApplyAll()
+    Print(RingName(i) .. " cleared.")
+end
 
 function ns.Ring.SetUnlocked(on)
     if InCombatLockdown() then
-        Print("can't move the ring button in combat.")
+        Print("can't move the ring buttons in combat.")
         return
     end
     unlocked = on
-    if on then SetEditing(false) end
-    button.label:SetShown(on)
-    Apply()
+    for _, R in pairs(objs) do
+        if on and R.editing then R:SetEditing(false) end
+    end
+    ApplyAll()
 end
 
 function ns.Ring.Reset()
     if InCombatLockdown() then return end
-    HandheldHelperDB.ringButton = nil
-    PlaceButton()
-    PositionRing()
+    HandheldHelperDB.ringButtons = nil
+    for _, R in pairs(objs) do
+        R:PlaceButton()
+        R:PositionRing()
+    end
 end
 
-function ns.Ring.Clear()
-    if InCombatLockdown() then
-        Print("can't edit the ring in combat.")
-        return
-    end
-    wipe(data)
-    Apply()
-    Print("ring cleared.")
+-- For the gamepad item menu.
+function ns.Ring.AddEntry(i, entry) return objs[i] and objs[i]:AddEntry(entry) end
+function ns.Ring.RemoveEntry(i, entry) return objs[i] and objs[i]:RemoveEntry(entry) end
+function ns.Ring.Contains(i, entry) return objs[i] and objs[i]:Contains(entry) end
+function ns.Ring.ItemEntry(itemID)
+    return { kind = "item", id = itemID, name = ItemName(itemID) }
+end
+function ns.Ring.SpellEntry(spellID)
+    return { kind = "spell", id = spellID, name = SpellName(spellID) }
 end
 
 ---------------------------------------------------------------------------
@@ -750,29 +975,49 @@ ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("DISPLAY_SIZE_CHANGED")
 ev:RegisterEvent("UI_SCALE_CHANGED")
+local pending = false
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON then return end
         HandheldHelperDB = HandheldHelperDB or {}
         HandheldHelperCharDB = HandheldHelperCharDB or {}
-        HandheldHelperCharDB.ring = HandheldHelperCharDB.ring or {}
-        data = HandheldHelperCharDB.ring
-        Build()
+        local cdb = HandheldHelperCharDB
+        if not cdb.rings then
+            -- v0.2/v0.3 had one ring in HandheldHelperCharDB.ring.
+            cdb.rings = { { name = "Ring 1", slots = cdb.ring or {} } }
+            cdb.ring = nil
+        end
+        if #cdb.rings == 0 then cdb.rings[1] = { name = "Ring 1", slots = {} } end
+        db = cdb.rings
+        if HandheldHelperDB.ringButton and not HandheldHelperDB.ringButtons then
+            HandheldHelperDB.ringButtons = { HandheldHelperDB.ringButton }
+        end
+        HandheldHelperDB.ringButton = nil
+
+        header = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
         unlocked = HandheldHelperDB.locked == false
-        button.label:SetShown(unlocked)
-        Apply()
+        ApplyAll()
     elseif event == "PLAYER_REGEN_DISABLED" then
         -- Still allowed to touch secure frames here; lockdown starts right after.
-        SetEditing(false)
-    elseif not data then
+        for _, R in pairs(objs) do
+            if R.editing then R:SetEditing(false) end
+        end
+    elseif not db then
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if pendingApply then Apply() end
+        local need = pending
+        for i, R in pairs(objs) do
+            if R.pendingApply then need = true end
+        end
+        if need then pending = false; ApplyAll() end
     elseif InCombatLockdown() then
-        pendingApply = true
+        pending = true
     else
-        Apply()   -- entering world / screen changes: icons and positions
+        ApplyAll()   -- entering world / screen changes: icons and positions
     end
 end)
 
-_G["BINDING_NAME_CLICK HandheldHelperRingButton:LeftButton"] = "Radial ring (hold)"
+for i = 1, MAX_RINGS do
+    local name = i == 1 and "HandheldHelperRingButton" or ("HandheldHelperRingButton" .. i)
+    _G["BINDING_NAME_CLICK " .. name .. ":LeftButton"] = "Radial ring " .. i .. " (hold)"
+end

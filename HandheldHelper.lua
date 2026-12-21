@@ -1,4 +1,7 @@
--- Handheld Helper v0.2.0 - Big chat (the radial ring lives in Ring.lua)
+-- Handheld Helper v0.4.2 - Big chat
+-- (Radial ring: Ring.lua, touch tooltips: TouchTips.lua, bag tidy: Bags.lua,
+-- map zoom: Map.lua, "Add to ring" in the gamepad item menu: ItemMenu.lua,
+-- settings page: Settings.lua)
 -- Touch button that blows the chat up to a big, centered window with shortcut
 -- buttons for chat channels. Shrinks back to your normal layout when the chat
 -- closes (Escape, cancel, or send).
@@ -244,26 +247,46 @@ BINDING_NAME_HANDHELDHELPER_TOGGLECHAT = "Toggle big chat"
 SLASH_HANDHELDHELPER1 = "/hh"
 SlashCmdList.HANDHELDHELPER = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+    local arg = tonumber(msg:match("%s(%d+)$"))
+    msg = msg:gsub("%s+%d+$", "")
     if msg == "unlock" then
         HandheldHelperDB.locked = false
         if ns.Ring then ns.Ring.SetUnlocked(true) end
+        if ns.Tips then ns.Tips.SetUnlocked(true) end
         print("|cff33ff99Handheld Helper:|r buttons unlocked — drag them where you want them. /hh lock when done.")
     elseif msg == "lock" then
         HandheldHelperDB.locked = true
         if ns.Ring then ns.Ring.SetUnlocked(false) end
+        if ns.Tips then ns.Tips.SetUnlocked(false) end
         print("|cff33ff99Handheld Helper:|r buttons locked.")
     elseif msg == "reset" then
         HandheldHelperDB.toggle = nil
         PlaceToggle()
         if ns.Ring then ns.Ring.Reset() end
+        if ns.Tips then ns.Tips.Reset() end
         print("|cff33ff99Handheld Helper:|r button positions reset.")
     elseif msg == "edit" or msg == "ring" then
-        if ns.Ring then ns.Ring.ToggleEdit() end
+        if ns.Ring then ns.Ring.ToggleEdit(arg or 1) end
     elseif msg == "clearring" then
-        if ns.Ring then ns.Ring.Clear() end
+        if ns.Ring then ns.Ring.Clear(arg or 1) end
+    elseif msg == "addring" then
+        if ns.Ring then ns.Ring.Add() end
+    elseif msg == "settings" or msg == "options" or msg == "config" then
+        if ns.Settings then ns.Settings.Open() end
+    elseif msg == "tips" then
+        if ns.Tips then ns.Tips.Toggle() end
+    elseif msg == "bagicons" then
+        if ns.Bags then
+            local on = ns.Bags.Toggle()
+            print("|cff33ff99Handheld Helper:|r bag icons in the combined bag are now " .. (on and "hidden." or "shown."))
+        end
+    elseif msg == "bagdebug" then
+        if ns.Bags then ns.Bags.Debug() end
     elseif msg == "help" then
-        print("|cff33ff99Handheld Helper:|r /hh - toggle big chat, /hh edit - edit the radial ring, "
-            .. "/hh unlock | lock - move the buttons, /hh reset - reset button positions, /hh clearring - empty the ring")
+        print("|cff33ff99Handheld Helper:|r /hh - toggle big chat, /hh settings - rings and settings, /hh tips - touch tooltips, "
+            .. "/hh edit [n] - edit radial ring n, /hh addring - add a ring, "
+            .. "/hh bagicons - show/hide bag icons in the combined bag, "
+            .. "/hh unlock | lock - move the buttons, /hh reset - reset button positions, /hh clearring [n] - empty ring n")
     else
         HandheldHelper_ToggleChat()
     end
