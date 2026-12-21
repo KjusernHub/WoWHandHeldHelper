@@ -1,0 +1,40 @@
+name: Package and release
+
+# Runs when a version tag such as v0.3.0 is pushed.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write  # lets the packager attach the zip to a GitHub release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check CurseForge settings
+        env:
+          CF_PROJECT_ID: ${{ vars.CURSEFORGE_PROJECT_ID }}
+        run: |
+          if [ -z "$CF_PROJECT_ID" ]; then
+            echo "::error::Repository variable CURSEFORGE_PROJECT_ID is not set (Settings > Secrets and variables > Actions > Variables)."
+            exit 1
+          fi
+          if [ -z "$CF_API_KEY" ]; then
+            echo "::error::Repository secret CF_API_KEY is not set (Settings > Secrets and variables > Actions > Secrets)."
+            exit 1
+          fi
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the packager builds the changelog from git history
+
+      - name: Package and upload
+        uses: BigWigsMods/packager@v2
+        with:
+          args: -p ${{ vars.CURSEFORGE_PROJECT_ID }}

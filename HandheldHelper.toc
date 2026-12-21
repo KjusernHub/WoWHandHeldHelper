@@ -1,0 +1,9 @@
+## Interface: 11507
+## Title: Handheld Helper
+## Notes: Touch-friendly big chat and a radial ring for handhelds. Works alongside Blizzard's built-in gamepad mode.
+## Version: 0.2.0
+## SavedVariables: HandheldHelperDB
+## SavedVariablesPerCharacter: HandheldHelperCharDB
+
+HandheldHelper.lua
+Ring.lua
