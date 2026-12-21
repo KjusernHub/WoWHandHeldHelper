@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.4 - Settings page
+-- Handheld Helper v0.4.5 - Settings page
 --
 -- Esc > Options > AddOns > Handheld Helper (or /hh settings).
 -- Add, rename, pick an icon for, resize, edit, clear and remove radial rings.

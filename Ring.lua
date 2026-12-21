@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.4 - Radial rings
+-- Handheld Helper v0.4.5 - Radial rings
 --
 -- Press and hold a ring button (touch, mouse or a key binding), slide onto a
 -- slot and let go to use it. Let go on the button itself (or near the middle)
