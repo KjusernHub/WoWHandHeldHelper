@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.5 - Radial rings
+-- Handheld Helper v0.4.6 - Radial rings
 --
 -- Press and hold a ring button (touch, mouse or a key binding), slide onto a
 -- slot and let go to use it. Let go on the button itself (or near the middle)
@@ -26,6 +26,7 @@ local ADDON, ns = ...
 ---------------------------------------------------------------------------
 local MAX_SLOTS = 10
 local MAX_RINGS = 5
+local LONG_PRESS = 0.8   -- seconds: hold the ring button, let go in the middle -> edit mode
 local CFG = {
     buttonSize = 64,   -- ring button, default (each ring can change it: 40 - 112)
     minButton  = 40,
@@ -281,7 +282,11 @@ local SNIPPET = [=[
     local dx = (fx - 0.5) * ring:GetWidth()
     local dy = (fy - 0.5) * ring:GetHeight()
     local dead = self:GetAttribute("hh-deadzone") or 0
-    if dx * dx + dy * dy < dead * dead then return false end   -- let go in the middle = cancel
+    if dx * dx + dy * dy < dead * dead then
+        -- Let go in the middle = cancel. A long hold there opens edit mode (touch has no right-click).
+        self:CallMethod("CenterRelease")
+        return false
+    end
 
     -- Angle clockwise from 12 o'clock, 0 .. 2pi
     local ang = math.atan2(dx, dy)
@@ -491,7 +496,6 @@ function Ring:SetEditing(on)
     self.editing = on
     editingObj = on and self or (editingObj ~= self and editingObj or nil)
     self.dragging = nil
-    self.doneBtn:SetShown(on)
     self.editPanel:SetShown(on)
     self.title:SetText(RingName(self.index))
     self:Apply()
@@ -886,16 +890,10 @@ local function NewRing(index)
 
     for i = 1, MAX_SLOTS do R:BuildSlot(i) end
 
-    R.doneBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
-    R.doneBtn:SetSize(90, 36)
-    R.doneBtn:SetPoint("CENTER")
-    R.doneBtn:SetText("Done")
-    R.doneBtn:SetScript("OnClick", function() R:SetEditing(false) end)
-    R.doneBtn:Hide()
 
     -- Edit controls, placed above or below the ring by PlaceEditPanel.
     local panel = CreateFrame("Frame", nil, visual)
-    panel:SetSize(300, 200)
+    panel:SetSize(300, 250)
     panel:Hide()
     R.editPanel = panel
 
@@ -905,7 +903,8 @@ local function NewRing(index)
     R.hint = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     R.hint:SetPoint("TOP", R.title, "BOTTOM", 0, -6)
     R.hint:SetWidth(300)
-    R.hint:SetText("Drag spells, items, mounts or macros onto a slot. Drag the ring button to move it.")
+    R.hint:SetText("Drag spells, items, mounts or macros onto a slot. Drag the ring button in the middle to move it.")
+    R.hint:SetWordWrap(true)
 
     local function SizeRow(anchor, onMinus, onPlus)
         local text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -936,6 +935,14 @@ local function NewRing(index)
     R.iconBtn:SetText("Change icon")
     R.iconBtn:SetScript("OnClick", function() ChooseIcon(R.index) end)
 
+    -- Done sits in the panel, not in the middle of the ring: the middle is
+    -- where the ring button is, and you need to be able to grab it to move it.
+    R.doneBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    R.doneBtn:SetSize(130, 36)
+    R.doneBtn:SetPoint("TOP", R.iconBtn, "BOTTOM", 0, -10)
+    R.doneBtn:SetText("Done")
+    R.doneBtn:SetScript("OnClick", function() R:SetEditing(false) end)
+
     -- The button you hold. Ring 1 keeps its old name so an existing key binding still works.
     local name = index == 1 and "HandheldHelperRingButton" or ("HandheldHelperRingButton" .. index)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
@@ -945,7 +952,10 @@ local function NewRing(index)
     button:SetFrameStrata("HIGH")
     button:SetMovable(true)
     -- Pressed look (the button's own pushed texture would stretch with the hit area).
-    button:HookScript("OnMouseDown", function(self) self.icon:SetVertexColor(0.6, 0.6, 0.6) end)
+    button:HookScript("OnMouseDown", function(self)
+        self.icon:SetVertexColor(0.6, 0.6, 0.6)
+        self.pressedAt = GetTime()
+    end)
     button:HookScript("OnMouseUp", function(self) self.icon:SetVertexColor(1, 1, 1) end)
     button:RegisterForClicks("AnyDown", "AnyUp")
     button:RegisterForDrag("LeftButton")
@@ -966,7 +976,17 @@ local function NewRing(index)
     -- Called from the secure snippet via CallMethod.
     function button:ToggleEdit() R:SetEditing(not R.editing) end
     function button:EmptyHint()
-        Print(RingName(R.index) .. " is empty. Right-click its button, use /hh settings, or drag something onto it.")
+        -- Nothing to pick: go straight to edit mode so you can fill it.
+        if not InCombatLockdown() then
+            R:SetEditing(true)
+        else
+            Print(RingName(R.index) .. " is empty. Fill it after combat.")
+        end
+    end
+    function button:CenterRelease()
+        if self.pressedAt and GetTime() - self.pressedAt >= LONG_PRESS and not InCombatLockdown() then
+            R:SetEditing(true)
+        end
     end
 
     -- Move the button: always while its ring is in edit mode, or for all rings after /hh unlock.
@@ -1001,7 +1021,7 @@ local function NewRing(index)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText(RingName(R.index))
         GameTooltip:AddLine("Hold, slide to a slot and let go to use it.", 1, 1, 1, true)
-        GameTooltip:AddLine("Right-click to change what's in it.", 1, 1, 1, true)
+        GameTooltip:AddLine("To edit: hold it for a second and let go without moving, or right-click.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)

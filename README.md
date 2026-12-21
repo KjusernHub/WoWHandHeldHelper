@@ -14,7 +14,7 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 
 ### Radial rings
 - Up to **5 rings**, each with up to **10 slots** around its own button. Hold the button, move your finger or pointer to a slot and let go to use it.
-- Drag spells from the spellbook, items from your bags, mounts and macros onto a ring, or use **Add to ring** from the gamepad item menu (Y on a bag item).
+- Drag spells from the spellbook, items from your bags, mounts and macros onto a ring, or turn on the experimental **Add to ring** option for the gamepad item menu (Y on a bag item).
 - While you hold a ring, a gold wedge glows from the centre to the slot you point at and follows your finger. Slide back to the centre to cancel.
 - Pick an icon for each ring, set its button size (40 to 112, default 64) and ring size (70% to 150%), and drag its button anywhere in edit mode.
 - Big, easy-to-read cooldown numbers and item counts.
@@ -25,7 +25,7 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 - A **?** button turns on a tooltip mode: hold anything (action bar, buffs, spellbook, bag items) to see a large tooltip without using it. Tap **?** or press Escape to turn it off.
 
 ### Bags and map
-- Hides the bag icons in the combined bag so gamepad navigation only lands on items (`/hh bagicons` toggles this).
+- Optional (off by default, experimental): hide the bag icons in the combined bag so gamepad navigation only lands on items.
 - **+** and **-** zoom buttons on the world map, with one-finger dragging while zoomed in.
 
 ## Commands
@@ -39,7 +39,7 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 | `/hh clearring [n]` | Empty ring n |
 | `/hh tips` | Toggle touch tooltips |
 | `/hh bagicons` | Show or hide bag icons in the combined bag |
-| `/hh unlock` / `/hh lock` | Move the buttons |
+| `/hh move` | Move all buttons (same as Settings > Move buttons) |
 | `/hh reset` | Reset button positions |
 | `/hh help` | List commands |
 

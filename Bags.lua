@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.5 - Tidy combined bag
+-- Handheld Helper v0.4.6 - Tidy combined bag
 --
 -- With Blizzard's gamepad mode on, the combined bag puts one bag icon per bag
 -- into the item grid (the gamepad uses them to jump between bags and to
@@ -24,7 +24,9 @@ local pending = false
 local hooked = false
 
 local function Enabled()
-    return HandheldHelperDB and HandheldHelperDB.hideBagIcons ~= false
+    -- Off unless turned on in settings: moving Blizzard's bag buttons may upset
+    -- gamepad navigation in the bag (seen in the first in-game test).
+    return HandheldHelperDB and HandheldHelperDB.hideBagIcons == true
 end
 
 local function GamepadUI()

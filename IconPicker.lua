@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.5 - Icon picker
+-- Handheld Helper v0.4.6 - Icon picker
 --
 -- A simple page-by-page grid of the same icons you can pick from when you
 -- make a macro (GetMacroIcons / GetMacroItemIcons, same calls Blizzard's own

@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.5 - Settings page
+-- Handheld Helper v0.4.6 - Settings page
 --
 -- Esc > Options > AddOns > Handheld Helper (or /hh settings).
 -- Add, rename, pick an icon for, resize, edit, clear and remove radial rings.
@@ -171,8 +171,53 @@ local function Build()
     sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
     sub:SetText("Version " .. (version or "?"))
 
+    -- General: move all buttons, and the experimental gamepad bits.
+    local move = MakeButton(panel, "Move buttons", 160, function()
+        if InCombatLockdown() then
+            print(PREFIX .. "can't move buttons in combat.")
+            return
+        end
+        CloseOptions()
+        if ns.SetButtonsUnlocked then ns.SetButtonsUnlocked(true) end
+    end)
+    move:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -16)
+    local reset = MakeButton(panel, "Reset positions", 160, function()
+        if ns.ResetButtons then ns.ResetButtons() end
+    end)
+    reset:SetPoint("LEFT", move, "RIGHT", 10, 0)
+
+    local function Check(anchor, label, get, set)
+        local cb = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+        cb:SetSize(32, 32)
+        cb:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -8)
+        local text = rawget(cb, "Text") or rawget(cb, "text")
+        if type(text) ~= "table" then
+            text = cb:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            text:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+        end
+        text:SetFontObject(GameFontHighlight)
+        text:SetText(label)
+        cb:SetScript("OnShow", function(self) self:SetChecked(get() and true or false) end)
+        cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
+        return cb
+    end
+    local c1 = Check(move, "Add to ring in the gamepad item menu (Y on a bag item). Experimental, needs /reload.",
+        function() return HandheldHelperDB.itemMenu end,
+        function(on)
+            HandheldHelperDB.itemMenu = on or nil
+            print(PREFIX .. "type /reload (or log out and in) for this to take effect.")
+        end)
+    local c2 = Check(c1, "Hide bag icons in the combined bag (gamepad mode). Experimental.",
+        function() return HandheldHelperDB.hideBagIcons end,
+        function(on)
+            if ns.Bags and (HandheldHelperDB.hideBagIcons == true) ~= on then ns.Bags.Toggle() end
+        end)
+    local c3 = Check(c2, "Show Lua errors on screen (handy for testing; screenshot them for me).",
+        function() return GetCVar and GetCVar("scriptErrors") == "1" end,
+        function(on) if SetCVar then SetCVar("scriptErrors", on and "1" or "0") end end)
+
     panel.ringsHeader = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    panel.ringsHeader:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -20)
+    panel.ringsHeader:SetPoint("TOPLEFT", c3, "BOTTOMLEFT", 0, -20)
     panel.ringsHeader:SetText("Radial rings")
 
     for i = 1, ns.Ring.MAX_RINGS do BuildRow(i) end
@@ -184,15 +229,10 @@ local function Build()
     help:SetWidth(560)
     help:SetJustifyH("LEFT")
     help:SetText(
-        "Each ring gets its own button on screen. Hold it, slide to a slot and let go.\n\n"
-        .. "Click the icon next to a name to pick a new icon for that ring's button. "
-        .. "Button size is the button you hold (40 to 112, default 64). "
-        .. "Ring size makes the slots and the circle bigger or smaller (70% to 150%).\n\n"
-        .. "To fill a ring: press Edit slots and drag spells, items, mounts or macros onto it. "
-        .. "With a controller, press Y on an item in your bags and pick \"Add to ...\".\n\n"
-        .. "Rings are saved per character. To move a ring button, open Edit slots and drag the button, "
-        .. "or use /hh unlock and /hh lock to move all buttons. "
-        .. "Key bindings: Key Bindings > Handheld Helper.")
+        "Hold a ring button, slide to a slot and let go. Hold it for a second and let go "
+        .. "without moving to edit the ring (or press Edit slots). Click the icon to change it. "
+        .. "Button size: the button you hold. Ring size: the slots and the circle. "
+        .. "Rings are saved per character.")
 
     panel:SetScript("OnShow", Refresh)
 

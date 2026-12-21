@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.5 - Big chat
+-- Handheld Helper v0.4.6 - Big chat
 -- (Radial ring: Ring.lua, touch tooltips: TouchTips.lua, bag tidy: Bags.lua,
 -- map zoom: Map.lua, "Add to ring" in the gamepad item menu: ItemMenu.lua,
 -- settings page: Settings.lua)
@@ -43,9 +43,44 @@ local chat          -- the chat frame we're resizing (DEFAULT_CHAT_FRAME)
 local saved         -- original layout, captured at expand time
 local expanded = false
 local bar, toggle
+local togglePressed = false   -- set while the toggle button is held down
+
+-- WoW Forever runs Blizzard's current chat code, where the old ChatEdit_* /
+-- ChatFrame_* globals only exist as deprecated aliases (and may be off).
+-- Use ChatFrameUtil when it's there, the old names otherwise.
+local CFU = ChatFrameUtil or {}
+local Chat = {
+    Open      = CFU.OpenChat or ChatFrame_OpenChat,
+    ChooseBox = CFU.ChooseBoxForSend or ChatEdit_ChooseBoxForSend,
+    ReplyTell = CFU.ReplyTell or ChatFrame_ReplyTell,
+}
 
 local function EditBox()
-    return chat.editBox or (ChatEdit_ChooseBoxForSend and ChatEdit_ChooseBoxForSend(chat))
+    return chat.editBox or (Chat.ChooseBox and Chat.ChooseBox(chat))
+end
+
+local function UpdateHeader(eb)
+    if eb.UpdateHeader then eb:UpdateHeader()
+    elseif ChatEdit_UpdateHeader then ChatEdit_UpdateHeader(eb) end
+end
+
+local function SetChatType(eb, chatType, channel)
+    if eb.SetChatType then eb:SetChatType(chatType) else eb:SetAttribute("chatType", chatType) end
+    if channel then
+        if eb.SetChannelTarget then eb:SetChannelTarget(channel) else eb:SetAttribute("channelTarget", channel) end
+    end
+end
+
+-- Close the edit box the way Escape would (gamepad mode only drops focus on
+-- Escape, so we clear it ourselves).
+local function CloseEditBox(eb)
+    if not eb then return end
+    if eb.ClearChat then
+        eb:ClearChat()
+    elseif ChatEdit_OnEscape then
+        ChatEdit_OnEscape(eb)
+    end
+    eb:ClearFocus()
 end
 
 ---------------------------------------------------------------------------
@@ -102,33 +137,29 @@ end
 -- Chat helpers
 ---------------------------------------------------------------------------
 local function OpenChat()
-    ChatFrame_OpenChat("", chat)
+    Chat.Open("", chat)
 end
 
 local function OpenChatAs(sc)
     if sc.reply then
-        ChatFrame_ReplyTell(chat)
+        Chat.ReplyTell(chat)
         return
     end
     local eb = EditBox()
     if not eb then return end
     if not eb:IsShown() then OpenChat() end
-    eb:SetAttribute("chatType", sc.chatType)
-    if sc.channel then
-        eb:SetAttribute("channelTarget", sc.channel)
-    end
-    ChatEdit_UpdateHeader(eb)
+    SetChatType(eb, sc.chatType, sc.channel)
+    UpdateHeader(eb)
     eb:SetFocus()
 end
 
 -- Global so Bindings.xml (and thus a gamepad button) can call it.
 function HandheldHelper_ToggleChat()
     if expanded then
-        local eb = EditBox()
-        if eb and eb:IsShown() then
-            ChatEdit_OnEscape(eb)
-        end
+        -- Shrink first, so a problem closing the edit box can't leave it big.
         Collapse()
+        local eb = EditBox()
+        if eb and eb:IsShown() then pcall(CloseEditBox, eb) end
     else
         Expand()
         OpenChat()
@@ -176,7 +207,14 @@ local function BuildToggle()
     toggle:GetPushedTexture():SetVertexColor(0.65, 0.65, 0.65)  -- darker when pressed
     toggle:SetHighlightTexture(ICON, "ADD")
     toggle:GetHighlightTexture():SetAlpha(0.25)
-    toggle:SetScript("OnClick", HandheldHelper_ToggleChat)
+    toggle:SetScript("OnMouseDown", function() togglePressed = true end)
+    toggle:SetScript("OnClick", function()
+        togglePressed = false
+        HandheldHelper_ToggleChat()
+    end)
+    toggle:HookScript("OnMouseUp", function()
+        C_Timer.After(0.05, function() togglePressed = false end)
+    end)
 
     -- Dragging only when unlocked (/hh unlock), so a sloppy thumb doesn't move it.
     toggle:SetMovable(true)
@@ -197,16 +235,19 @@ end
 -- Hooks & events
 ---------------------------------------------------------------------------
 local function HookChat()
-    -- Tapping a shortcut button steals focus from the edit box on mouse-down,
-    -- which deactivates the chat BEFORE the button's OnClick fires. So we wait
-    -- a beat and only collapse if nothing reopened the chat in the meantime.
-    -- Yes, it's a bit shit. It works.
-    hooksecurefunc("ChatEdit_DeactivateChat", function()
+    -- Shrink back when the chat edit box loses focus (sent, Escape, B on the
+    -- gamepad, tapped elsewhere). Tapping a shortcut button also steals focus
+    -- for a moment before its OnClick gives it back, so wait a beat and only
+    -- collapse if the edit box is still unfocused. A tap on the toggle itself
+    -- is left to the toggle, otherwise it would shrink and then grow again.
+    local eb = EditBox()
+    if not eb then return end
+    eb:HookScript("OnEditFocusLost", function()
         if not expanded then return end
         C_Timer.After(CONFIG.restoreDelay, function()
-            if not expanded then return end
-            local eb = EditBox()
-            if eb and eb:IsShown() then return end
+            if not expanded or togglePressed then return end
+            local box = EditBox()
+            if box and box:HasFocus() then return end
             Collapse()
         end)
     end)
@@ -220,7 +261,7 @@ ev:RegisterEvent("UI_SCALE_CHANGED")
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON then
         HandheldHelperDB = HandheldHelperDB or {}
-        if HandheldHelperDB.locked == nil then HandheldHelperDB.locked = true end
+        HandheldHelperDB.locked = true   -- always start locked; Settings > Move buttons unlocks
         chat = DEFAULT_CHAT_FRAME or ChatFrame1
         BuildBar()
         BuildToggle()
@@ -244,27 +285,66 @@ BINDING_NAME_HANDHELDHELPER_TOGGLECHAT = "Toggle big chat"
 ---------------------------------------------------------------------------
 -- Slash commands
 ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+-- Move mode: unlock every Handheld Helper button at once, with a Done bar
+-- at the top of the screen (Settings > "Move buttons", or /hh unlock).
+---------------------------------------------------------------------------
+local moveBar
+
+local function BuildMoveBar()
+    moveBar = CreateFrame("Frame", "HandheldHelperMoveBar", UIParent, "BasicFrameTemplateWithInset")
+    moveBar:SetSize(460, 110)
+    moveBar:SetPoint("TOP", 0, -40)
+    moveBar:SetFrameStrata("DIALOG")
+    moveBar:EnableMouse(true)
+    moveBar:Hide()
+    if moveBar.CloseButton then moveBar.CloseButton:Hide() end
+    local text = moveBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+    text:SetPoint("TOP", 0, -34)
+    text:SetText("Drag the Handheld Helper buttons where you want them.")
+    local done = CreateFrame("Button", nil, moveBar, "UIPanelButtonTemplate")
+    done:SetSize(120, 34)
+    done:SetPoint("BOTTOMRIGHT", -16, 12)
+    done:SetText("Done")
+    done:SetScript("OnClick", function() ns.SetButtonsUnlocked(false) end)
+    local reset = CreateFrame("Button", nil, moveBar, "UIPanelButtonTemplate")
+    reset:SetSize(160, 34)
+    reset:SetPoint("BOTTOMLEFT", 16, 12)
+    reset:SetText("Reset positions")
+    reset:SetScript("OnClick", function() ns.ResetButtons() end)
+end
+
+function ns.SetButtonsUnlocked(on)
+    if InCombatLockdown() then
+        print("|cff33ff99Handheld Helper:|r can't move buttons in combat.")
+        return
+    end
+    HandheldHelperDB.locked = not on
+    if ns.Ring then ns.Ring.SetUnlocked(on) end
+    if ns.Tips then ns.Tips.SetUnlocked(on) end
+    if not moveBar then BuildMoveBar() end
+    moveBar:SetShown(on)
+end
+
+function ns.ResetButtons()
+    HandheldHelperDB.toggle = nil
+    PlaceToggle()
+    if ns.Ring then ns.Ring.Reset() end
+    if ns.Tips then ns.Tips.Reset() end
+    print("|cff33ff99Handheld Helper:|r button positions reset.")
+end
+
 SLASH_HANDHELDHELPER1 = "/hh"
 SlashCmdList.HANDHELDHELPER = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
     local arg = tonumber(msg:match("%s(%d+)$"))
     msg = msg:gsub("%s+%d+$", "")
-    if msg == "unlock" then
-        HandheldHelperDB.locked = false
-        if ns.Ring then ns.Ring.SetUnlocked(true) end
-        if ns.Tips then ns.Tips.SetUnlocked(true) end
-        print("|cff33ff99Handheld Helper:|r buttons unlocked — drag them where you want them. /hh lock when done.")
+    if msg == "unlock" or msg == "move" then
+        ns.SetButtonsUnlocked(true)
     elseif msg == "lock" then
-        HandheldHelperDB.locked = true
-        if ns.Ring then ns.Ring.SetUnlocked(false) end
-        if ns.Tips then ns.Tips.SetUnlocked(false) end
-        print("|cff33ff99Handheld Helper:|r buttons locked.")
+        ns.SetButtonsUnlocked(false)
     elseif msg == "reset" then
-        HandheldHelperDB.toggle = nil
-        PlaceToggle()
-        if ns.Ring then ns.Ring.Reset() end
-        if ns.Tips then ns.Tips.Reset() end
-        print("|cff33ff99Handheld Helper:|r button positions reset.")
+        ns.ResetButtons()
     elseif msg == "edit" or msg == "ring" then
         if ns.Ring then ns.Ring.ToggleEdit(arg or 1) end
     elseif msg == "clearring" then
@@ -286,7 +366,7 @@ SlashCmdList.HANDHELDHELPER = function(msg)
         print("|cff33ff99Handheld Helper:|r /hh - toggle big chat, /hh settings - rings and settings, /hh tips - touch tooltips, "
             .. "/hh edit [n] - edit radial ring n, /hh addring - add a ring, "
             .. "/hh bagicons - show/hide bag icons in the combined bag, "
-            .. "/hh unlock | lock - move the buttons, /hh reset - reset button positions, /hh clearring [n] - empty ring n")
+            .. "/hh move - move the buttons, /hh reset - reset button positions, /hh clearring [n] - empty ring n")
     else
         HandheldHelper_ToggleChat()
     end
