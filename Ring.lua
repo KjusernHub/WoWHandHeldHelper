@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.3 - Radial rings
+-- Handheld Helper v0.4.4 - Radial rings
 --
 -- Press and hold a ring button (touch, mouse or a key binding), slide onto a
 -- slot and let go to use it. Let go on the button itself (or near the middle)
@@ -38,6 +38,9 @@ local CFG = {
     cdFontSize = 26,   -- big cooldown text
     countFont  = 16,
     throttle   = 0.1,  -- seconds between cooldown refreshes while a ring is open
+    minScale   = 0.7,  -- ring size (slots + radius), per ring
+    maxScale   = 1.5,
+    scaleStep  = 0.1,
 }
 
 local BUTTON_ICONS = {
@@ -199,6 +202,15 @@ local function ButtonSize(i)
     return db[i] and db[i].buttonSize or CFG.buttonSize
 end
 
+local function RingScale(i)
+    return db[i] and db[i].ringScale or 1
+end
+
+-- Release closer than this to the centre = cancel. Never smaller than the button you hold.
+local function DeadZone(i)
+    return math.max(CFG.deadZone, ButtonSize(i) * 0.7)
+end
+
 local function RingIcon(i)
     return db[i] and db[i].icon or BUTTON_ICONS[i] or BUTTON_ICONS[1]
 end
@@ -320,11 +332,12 @@ function Ring:PositionRing()
     if not bx then return end
     local s = button:GetEffectiveScale() / UIParent:GetEffectiveScale()
     bx, by = bx * s, by * s
-    local edge = self.radius + CFG.slotSize * 0.75
+    local S = self.slotSize or CFG.slotSize
+    local edge = self.radius + S * 0.75
     local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
     local cx = math.min(math.max(bx, edge), sw - edge)
     local cy = math.min(math.max(by, edge), sh - edge)
-    local size = 2 * (self.radius + CFG.slotSize) + 240   -- big, so a long drag past the slots still counts
+    local size = 2 * (self.radius + S) + 240   -- big, so a long drag past the slots still counts
     ring:ClearAllPoints()
     ring:SetSize(size, size)
     ring:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx, cy)
@@ -353,8 +366,18 @@ function Ring:Layout()
         list = self:Filled()
     end
     local n = #list
-    local need = n * (CFG.slotSize + CFG.slotGap) / (2 * math.pi)
-    self.radius = math.max(CFG.radius, need)
+    local scale = RingScale(self.index)
+    local S = math.floor(CFG.slotSize * scale + 0.5)
+    self.slotSize = S
+    local need = n * (S + CFG.slotGap * scale) / (2 * math.pi)
+    -- Keep the slots clear of the cancel zone in the middle.
+    self.radius = math.max(CFG.radius * scale, need, DeadZone(self.index) + S * 0.5 + 8)
+    for i = 1, MAX_SLOTS do
+        local slot = self.slots[i]
+        ResizeActionButton(slot, S)
+        slot.cdText:SetFont(STANDARD_TEXT_FONT, math.floor(CFG.cdFontSize * scale + 0.5), "THICKOUTLINE")
+        slot.count:SetFont(STANDARD_TEXT_FONT, math.floor(CFG.countFont * scale + 0.5), "OUTLINE")
+    end
 
     wipe(self.shownOrder)
     for i = 1, MAX_SLOTS do self.slots[i]:Hide() end
@@ -368,6 +391,27 @@ function Ring:Layout()
         slot:Show()
     end
     self:PositionRing()
+    self:PlaceEditPanel()
+end
+
+-- Edit controls go above or below the ring, wherever there's more room.
+function Ring:PlaceEditPanel()
+    local panel = self.editPanel
+    local _, cy = self.frame:GetCenter()
+    if not cy then return end
+    local s = self.frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    cy = cy * s
+    local reach = self.radius + (self.slotSize or CFG.slotSize) * 0.5 + 14
+    local below = cy - reach
+    local above = UIParent:GetHeight() - cy - reach
+    panel:ClearAllPoints()
+    if below >= above then
+        panel:SetPoint("TOP", self.frame, "CENTER", 0, -reach)
+    else
+        panel:SetPoint("BOTTOM", self.frame, "CENTER", 0, reach)
+    end
+    self.buttonSizeText:SetText("Button " .. ButtonSize(self.index))
+    self.ringSizeText:SetText(string.format("Ring %d%%", math.floor(RingScale(self.index) * 100 + 0.5)))
 end
 
 function Ring:SizeButton()
@@ -426,7 +470,7 @@ function Ring:Apply()
         button:SetAttribute("hh-pos" .. k, list[k])
     end
     button:SetAttribute("hh-n", #list)
-    button:SetAttribute("hh-deadzone", CFG.deadZone)
+    button:SetAttribute("hh-deadzone", DeadZone(self.index))
     button:SetAttribute("hh-editing", self.editing or nil)
     button:SetAttribute("hh-unlocked", unlocked or nil)
     button.icon:SetTexture(RingIcon(self.index))
@@ -448,11 +492,7 @@ function Ring:SetEditing(on)
     editingObj = on and self or (editingObj ~= self and editingObj or nil)
     self.dragging = nil
     self.doneBtn:SetShown(on)
-    self.hint:SetShown(on)
-    self.title:SetShown(on)
-    self.iconBtn:SetShown(on)
-    self.smallerBtn:SetShown(on)
-    self.biggerBtn:SetShown(on)
+    self.editPanel:SetShown(on)
     self.title:SetText(RingName(self.index))
     self:Apply()
     if on then self.frame:Show() else self.frame:Hide() end
@@ -560,11 +600,44 @@ function Ring:HoveredSlot()
     local s = self.frame:GetEffectiveScale()
     local cx, cy = self.frame:GetCenter()
     local dx, dy = x / s - cx, y / s - cy
-    if dx * dx + dy * dy < CFG.deadZone * CFG.deadZone then return nil end
+    local dead = DeadZone(self.index)
+    if dx * dx + dy * dy < dead * dead then return nil, true end
     local ang = math.atan2(dx, dy)
     if ang < 0 then ang = ang + 2 * math.pi end
     local k = math.floor(ang / (2 * math.pi / n) + 0.5) % n + 1
-    return self.shownOrder[k]
+    return self.shownOrder[k], false, k, n
+end
+
+-- Glowing wedge from the centre out to the slot you're pointing at.
+-- Built from one texture by moving its four corners (SetVertexOffset);
+-- falls back to a rotated beam on clients without that.
+local UL, LL, UR, LR = 1, 2, 3, 4
+function Ring:UpdateBeam(k, n)
+    local beam = self.beam
+    if not k then beam:Hide() return end
+    local ang = (k - 1) * 2 * math.pi / n
+    local dxu, dyu = math.sin(ang), math.cos(ang)   -- outwards
+    local px, py = dyu, -dxu                         -- sideways
+    local S = self.slotSize or CFG.slotSize
+    local r0 = math.max(DeadZone(self.index) * 0.5, 12)
+    local r1 = self.radius + S * 0.5
+    local w0 = 6
+    local w1 = math.min(S * 0.6, self.radius * math.tan(math.pi / n))
+    if beam.SetVertexOffset then
+        -- The texture is a 2x2 square on the centre; corners start at (+-1, +-1).
+        local function corner(idx, bx, by, x, y) beam:SetVertexOffset(idx, x - bx, y - by) end
+        corner(LL, -1, -1, dxu * r0 - px * w0, dyu * r0 - py * w0)
+        corner(LR,  1, -1, dxu * r0 + px * w0, dyu * r0 + py * w0)
+        corner(UL, -1,  1, dxu * r1 - px * w1, dyu * r1 - py * w1)
+        corner(UR,  1,  1, dxu * r1 + px * w1, dyu * r1 + py * w1)
+    else
+        local mid = (r0 + r1) / 2
+        beam:ClearAllPoints()
+        beam:SetPoint("CENTER", self.visual, "CENTER", dxu * mid, dyu * mid)
+        beam:SetSize(w1 * 1.4, r1 - r0)
+        beam:SetRotation(-ang)
+    end
+    beam:Show()
 end
 
 local function FormatCooldown(sec)
@@ -574,15 +647,37 @@ local function FormatCooldown(sec)
     return string.format("%.1f", sec)
 end
 
+-- Every frame while open: follow the finger.
+function Ring:UpdateHover()
+    local data = self:Slots()
+    if not data then return end
+    local hovered, inDead, k, n = self:HoveredSlot()
+    if hovered == self.lastHovered and inDead == self.lastDead then return end
+    self.lastHovered, self.lastDead = hovered, inDead
+    for i = 1, MAX_SLOTS do
+        self.slots[i].glow:SetShown(i == hovered)
+    end
+    self:UpdateBeam(hovered and k, n)
+    if self.editing then
+        self.centerLabel:SetText("")
+    elseif hovered then
+        self.centerLabel:SetTextColor(1, 0.82, 0)
+        self.centerLabel:SetText(EntryName(data[hovered]) or "")
+    elseif inDead then
+        self.centerLabel:SetTextColor(0.6, 0.6, 0.6)
+        self.centerLabel:SetText("Cancel")
+    else
+        self.centerLabel:SetText("")
+    end
+end
+
 function Ring:UpdateSlots()
     local data = self:Slots()
     if not data then return end
     local now = GetTime()
-    local hovered = self:HoveredSlot()
     for i = 1, MAX_SLOTS do
         local slot, e = self.slots[i], data[i]
         if slot:IsShown() then
-            slot.glow:SetShown(i == hovered)
             if e then
                 if not slot.icon:GetTexture() then slot.icon:SetTexture(EntryIcon(e)) end
                 local start, duration = EntryCooldown(e)
@@ -605,11 +700,6 @@ function Ring:UpdateSlots()
                 end
             end
         end
-    end
-    if self.editing then
-        self.centerLabel:SetText("")
-    else
-        self.centerLabel:SetText(hovered and EntryName(data[hovered]) or "")
     end
 end
 
@@ -755,8 +845,14 @@ local function NewRing(index)
     visual:SetAllPoints()
     R.visual = visual
     local elapsed = 0
-    visual:SetScript("OnShow", function() elapsed = CFG.throttle; R:UpdateSlots() end)
+    visual:SetScript("OnShow", function()
+        elapsed = CFG.throttle
+        R.lastHovered, R.lastDead = -1, nil   -- force a redraw
+        R:UpdateSlots()
+        R:UpdateHover()
+    end)
     visual:SetScript("OnUpdate", function(_, dt)
+        R:UpdateHover()
         elapsed = elapsed + dt
         if elapsed < CFG.throttle then return end
         elapsed = 0
@@ -767,6 +863,22 @@ local function NewRing(index)
             R:Apply()
         end
     end)
+
+    R.beam = visual:CreateTexture(nil, "ARTWORK")
+    R.beam:SetTexture("Interface\\Buttons\\WHITE8X8")
+    R.beam:SetBlendMode("ADD")
+    R.beam:SetPoint("CENTER")
+    R.beam:SetSize(2, 2)
+    -- Faint at the centre, bright gold at the slot.
+    local inner, outer = 0.04, 0.45
+    if R.beam.SetGradientAlpha then
+        R.beam:SetGradientAlpha("VERTICAL", 1, 0.82, 0.2, inner, 1, 0.82, 0.2, outer)
+    elseif CreateColor and R.beam.SetGradient then
+        R.beam:SetGradient("VERTICAL", CreateColor(1, 0.82, 0.2, inner), CreateColor(1, 0.82, 0.2, outer))
+    else
+        R.beam:SetVertexColor(1, 0.82, 0.2, 0.3)
+    end
+    R.beam:Hide()
 
     R.centerLabel = visual:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     R.centerLabel:SetPoint("CENTER", 0, 0)
@@ -781,36 +893,48 @@ local function NewRing(index)
     R.doneBtn:SetScript("OnClick", function() R:SetEditing(false) end)
     R.doneBtn:Hide()
 
-    R.hint = visual:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    R.hint:SetPoint("BOTTOM", R.doneBtn, "TOP", 0, 10)
-    R.hint:SetWidth(CFG.radius * 1.4)
+    -- Edit controls, placed above or below the ring by PlaceEditPanel.
+    local panel = CreateFrame("Frame", nil, visual)
+    panel:SetSize(300, 200)
+    panel:Hide()
+    R.editPanel = panel
+
+    R.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    R.title:SetPoint("TOP", 0, 0)
+
+    R.hint = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    R.hint:SetPoint("TOP", R.title, "BOTTOM", 0, -6)
+    R.hint:SetWidth(300)
     R.hint:SetText("Drag spells, items, mounts or macros onto a slot. Drag the ring button to move it.")
-    R.hint:Hide()
 
-    R.title = visual:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    R.title:SetPoint("TOP", R.doneBtn, "BOTTOM", 0, -10)
-    R.title:Hide()
+    local function SizeRow(anchor, onMinus, onPlus)
+        local text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        text:SetWidth(110)
+        local minus = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+        minus:SetSize(40, 32)
+        minus:SetText("-")
+        minus:SetScript("OnClick", onMinus)
+        local plus = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+        plus:SetSize(40, 32)
+        plus:SetText("+")
+        plus:SetScript("OnClick", onPlus)
+        text:SetPoint("TOP", anchor, "BOTTOM", 0, -18)
+        minus:SetPoint("RIGHT", text, "LEFT", -4, 0)
+        plus:SetPoint("LEFT", text, "RIGHT", 4, 0)
+        return text
+    end
+    R.buttonSizeText = SizeRow(R.hint,
+        function() ns.Ring.ChangeButtonSize(R.index, -CFG.buttonStep) end,
+        function() ns.Ring.ChangeButtonSize(R.index, CFG.buttonStep) end)
+    R.ringSizeText = SizeRow(R.buttonSizeText,
+        function() ns.Ring.ChangeRingScale(R.index, -CFG.scaleStep) end,
+        function() ns.Ring.ChangeRingScale(R.index, CFG.scaleStep) end)
 
-    R.iconBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
-    R.iconBtn:SetSize(120, 32)
-    R.iconBtn:SetPoint("TOP", R.title, "BOTTOM", 0, -8)
+    R.iconBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    R.iconBtn:SetSize(130, 32)
+    R.iconBtn:SetPoint("TOP", R.ringSizeText, "BOTTOM", 0, -20)
     R.iconBtn:SetText("Change icon")
     R.iconBtn:SetScript("OnClick", function() ChooseIcon(R.index) end)
-    R.iconBtn:Hide()
-
-    -- Button size, right in edit mode so you can see it change.
-    R.smallerBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
-    R.smallerBtn:SetSize(40, 32)
-    R.smallerBtn:SetPoint("RIGHT", R.iconBtn, "LEFT", -6, 0)
-    R.smallerBtn:SetText("-")
-    R.smallerBtn:SetScript("OnClick", function() ns.Ring.ChangeButtonSize(R.index, -CFG.buttonStep) end)
-    R.smallerBtn:Hide()
-    R.biggerBtn = CreateFrame("Button", nil, visual, "UIPanelButtonTemplate")
-    R.biggerBtn:SetSize(40, 32)
-    R.biggerBtn:SetPoint("LEFT", R.iconBtn, "RIGHT", 6, 0)
-    R.biggerBtn:SetText("+")
-    R.biggerBtn:SetScript("OnClick", function() ns.Ring.ChangeButtonSize(R.index, CFG.buttonStep) end)
-    R.biggerBtn:Hide()
 
     -- The button you hold. Ring 1 keeps its old name so an existing key binding still works.
     local name = index == 1 and "HandheldHelperRingButton" or ("HandheldHelperRingButton" .. index)
@@ -907,6 +1031,23 @@ function ns.Ring.Count() return db and #db or 0 end
 function ns.Ring.Name(i) return RingName(i) end
 function ns.Ring.Icon(i) return RingIcon(i) end
 function ns.Ring.ButtonSize(i) return ButtonSize(i) end
+function ns.Ring.RingScale(i) return RingScale(i) end
+
+-- delta as a fraction (0.1 = 10 %); returns the new scale.
+function ns.Ring.ChangeRingScale(i, delta)
+    if not db[i] then return end
+    if InCombatLockdown() then
+        Print("can't resize a ring in combat.")
+        return RingScale(i)
+    end
+    local scale = RingScale(i) + delta
+    scale = math.floor(scale * 10 + 0.5) / 10   -- keep it on clean 10 % steps
+    scale = math.min(math.max(scale, CFG.minScale), CFG.maxScale)
+    db[i].ringScale = scale ~= 1 and scale or nil
+    if objs[i] then objs[i]:Apply() end
+    if ns.Settings and ns.Settings.Refresh then ns.Settings.Refresh() end
+    return scale
+end
 
 -- delta in UI units; returns the new size.
 function ns.Ring.ChangeButtonSize(i, delta)
@@ -917,10 +1058,7 @@ function ns.Ring.ChangeButtonSize(i, delta)
     end
     local size = math.min(math.max(ButtonSize(i) + delta, CFG.minButton), CFG.maxButton)
     db[i].buttonSize = size ~= CFG.buttonSize and size or nil
-    if objs[i] then
-        objs[i]:SizeButton()
-        objs[i]:PositionRing()
-    end
+    if objs[i] then objs[i]:Apply() end   -- also updates the cancel zone and layout
     if ns.Settings and ns.Settings.Refresh then ns.Settings.Refresh() end
     return size
 end

@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.3 - Tidy combined bag
+-- Handheld Helper v0.4.4 - Tidy combined bag
 --
 -- With Blizzard's gamepad mode on, the combined bag puts one bag icon per bag
 -- into the item grid (the gamepad uses them to jump between bags and to

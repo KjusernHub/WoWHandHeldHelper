@@ -1,7 +1,8 @@
--- Handheld Helper v0.4.3 - Settings page
+-- Handheld Helper v0.4.4 - Settings page
 --
 -- Esc > Options > AddOns > Handheld Helper (or /hh settings).
--- Add, rename, pick an icon for, resize, edit, clear and remove radial rings. Plain Blizzard widgets
+-- Add, rename, pick an icon for, resize, edit, clear and remove radial rings.
+-- (Button size = the button you hold; ring size = the slots and the circle.) Plain Blizzard widgets
 -- so it looks like the rest of the options window.
 
 local ADDON, ns = ...
@@ -43,6 +44,7 @@ local function Refresh()
             if not row.name:HasFocus() then row.name:SetText(ns.Ring.Name(i)) end
             row.icon.tex:SetTexture(ns.Ring.Icon(i))
             row.sizeText:SetText(ns.Ring.ButtonSize(i))
+            row.scaleText:SetText(string.format("%d%%", math.floor(ns.Ring.RingScale(i) * 100 + 0.5)))
             row.remove:SetEnabled(count > 1)
             row:Show()
         else
@@ -141,6 +143,17 @@ local function BuildRow(i)
     local bigger = MakeButton(row, "+", 40, function() ns.Ring.ChangeButtonSize(i, 8) end)
     bigger:SetPoint("LEFT", row.sizeText, "RIGHT", 6, 0)
 
+    local scaleLabel = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    scaleLabel:SetPoint("LEFT", bigger, "RIGHT", 28, 0)
+    scaleLabel:SetText("Ring size")
+    local scaleDown = MakeButton(row, "-", 40, function() ns.Ring.ChangeRingScale(i, -0.1) end)
+    scaleDown:SetPoint("LEFT", scaleLabel, "RIGHT", 12, 0)
+    row.scaleText = row:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    row.scaleText:SetPoint("LEFT", scaleDown, "RIGHT", 6, 0)
+    row.scaleText:SetWidth(56)
+    local scaleUp = MakeButton(row, "+", 40, function() ns.Ring.ChangeRingScale(i, 0.1) end)
+    scaleUp:SetPoint("LEFT", row.scaleText, "RIGHT", 6, 0)
+
     rows[i] = row
 end
 
@@ -173,7 +186,8 @@ local function Build()
     help:SetText(
         "Each ring gets its own button on screen. Hold it, slide to a slot and let go.\n\n"
         .. "Click the icon next to a name to pick a new icon for that ring's button. "
-        .. "Button size changes only the button you hold (64 is the default, 40 to 112).\n\n"
+        .. "Button size is the button you hold (40 to 112, default 64). "
+        .. "Ring size makes the slots and the circle bigger or smaller (70% to 150%).\n\n"
         .. "To fill a ring: press Edit slots and drag spells, items, mounts or macros onto it. "
         .. "With a controller, press Y on an item in your bags and pick \"Add to ...\".\n\n"
         .. "Rings are saved per character. To move a ring button, open Edit slots and drag the button, "

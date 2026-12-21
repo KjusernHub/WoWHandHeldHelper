@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.3 - World map zoom
+-- Handheld Helper v0.4.4 - World map zoom
 --
 -- WoW gives addons a single pointer, so a real two-finger pinch can't be read
 -- by an addon. What we can do:
