@@ -2,6 +2,17 @@
   <Binding name="HANDHELDHELPER_TOGGLECHAT" header="HANDHELDHELPER">
     HandheldHelper_ToggleChat()
   </Binding>
+  <Binding name="HANDHELDHELPER_TOUCHTIPS">
+    HandheldHelper_ToggleTouchTips()
+  </Binding>
   <Binding name="CLICK HandheldHelperRingButton:LeftButton">
+  </Binding>
+  <Binding name="CLICK HandheldHelperRingButton2:LeftButton">
+  </Binding>
+  <Binding name="CLICK HandheldHelperRingButton3:LeftButton">
+  </Binding>
+  <Binding name="CLICK HandheldHelperRingButton4:LeftButton">
+  </Binding>
+  <Binding name="CLICK HandheldHelperRingButton5:LeftButton">
   </Binding>
 </Bindings>
