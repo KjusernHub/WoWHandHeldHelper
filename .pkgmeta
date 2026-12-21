@@ -1,0 +1,9 @@
+# BigWigsMods/packager configuration
+# https://github.com/BigWigsMods/packager
+package-as: HandheldHelper
+
+ignore:
+  - README.md
+  - .github
+  - .gitignore
+  - .pkgmeta

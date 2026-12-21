@@ -1,0 +1,7 @@
+<Bindings>
+  <Binding name="HANDHELDHELPER_TOGGLECHAT" header="HANDHELDHELPER">
+    HandheldHelper_ToggleChat()
+  </Binding>
+  <Binding name="CLICK HandheldHelperRingButton:LeftButton">
+  </Binding>
+</Bindings>
