@@ -1,0 +1,14 @@
+# Packager output
+.release/
+
+# Release zips are built by CI, not committed
+*.zip
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
