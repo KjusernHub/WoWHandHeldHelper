@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Handheld Helper
 ## Notes: Touch-friendly big chat, radial rings, touch tooltips and map zoom for handhelds. Works alongside Blizzard's built-in gamepad mode.
-## Version: 0.5.0
+## Version: 0.5.1
 ## SavedVariables: HandheldHelperDB
 ## SavedVariablesPerCharacter: HandheldHelperCharDB
 

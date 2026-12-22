@@ -1,21 +1,14 @@
--- Handheld Helper v0.5.0 - Radial rings
+-- Handheld Helper v0.5.1 - Radial rings
 --
--- Two ways to use a ring:
---   * Tap the ring button: the ring stays open. Tap a slot to use it, or tap
---     anywhere else on the ring (or the button again) to close it. This is the
---     reliable way on a touch screen: Windows often turns a finger swipe into
---     scrolling instead of a mouse drag, so WoW never sees the slide.
---   * Press and hold (mouse or a key binding), slide onto a slot and let go.
---     Let go in the middle to keep the ring open instead. Up to 10 slots per ring: spells, items, mounts, companions and
+-- Tap the ring button to open the ring, tap it again to close it. Tap a slot to
+-- use it; that closes the ring too. No swiping: WoW never sees a reliable finger
+-- drag on Windows. Up to 10 slots per ring: spells, items, mounts, companions and
 -- macros. You can have up to 5 rings, each with its own button.
 --
 -- How it stays combat-safe:
---   * Each ring button is a SecureActionButton. Its OnClick is wrapped by a
---     secure snippet: press shows the ring, release works out which slot the
---     cursor is pointing at and copies that slot's action into the button's
---     own "type"/"spell"/"item"/"macro" attributes just before Blizzard's
---     secure code runs it. That all happens in the restricted environment,
---     so it works in combat.
+--   * The ring button and the slots are SecureActionButtons. Their OnClick is
+--     wrapped by small secure snippets that show and hide the ring, so it
+--     works in combat. Each slot carries its own action.
 --   * What is IN a ring (and where the slots sit) can only change out of
 --     combat. Edit mode closes itself when combat starts.
 --   * Secure frames can't be deleted, so a removed ring's frames are just
@@ -30,7 +23,7 @@ local ADDON, ns = ...
 ---------------------------------------------------------------------------
 local MAX_SLOTS = 10
 local MAX_RINGS = 5
-local LONG_PRESS = 0.8   -- seconds: hold the ring button, let go in the middle -> edit mode
+local LONG_PRESS = 0.8   -- seconds: hold the ring button this long -> edit mode
 local CFG = {
     buttonSize = 64,   -- ring button, default (each ring can change it: 40 - 112)
     minButton  = 40,
@@ -39,7 +32,7 @@ local CFG = {
     slotSize   = 64,
     slotGap    = 14,
     radius     = 135,  -- minimum ring radius, grows if needed
-    deadZone   = 45,   -- release this close to the centre = cancel
+    deadZone   = 45,   -- space kept free in the middle for the ring button
     cdFontSize = 26,   -- big cooldown text
     countFont  = 16,
     throttle   = 0.1,  -- seconds between cooldown refreshes while a ring is open
@@ -211,7 +204,7 @@ local function RingScale(i)
     return db[i] and db[i].ringScale or 1
 end
 
--- Release closer than this to the centre = cancel. Never smaller than the button you hold.
+-- Space kept free of slots in the middle. Never smaller than the ring button.
 local function DeadZone(i)
     return math.max(CFG.deadZone, ButtonSize(i) * 0.7)
 end
@@ -234,79 +227,25 @@ end
 -- Secure snippet on each ring button
 ---------------------------------------------------------------------------
 local SNIPPET = [=[
-    local ring = self:GetFrameRef("ring")
-
     if button == "RightButton" then
-        if not down then self:CallMethod("ToggleEdit") end
+        self:CallMethod("ToggleEdit")
         return false
     end
-
     if self:GetAttribute("hh-editing") or self:GetAttribute("hh-unlocked") then
         return false
     end
 
-    local n = self:GetAttribute("hh-n") or 0
-    local small = self:GetAttribute("hh-size")
-    local big = self:GetAttribute("hh-bigsize")
-
-    if down then
-        if ring:IsShown() then
-            -- A release got lost (alt-tab etc.). This press just closes the ring.
-            ring:Hide()
-            self:SetWidth(small)
-            self:SetHeight(small)
-            self:SetAttribute("hh-skipup", true)
-            return false
-        end
-        if n == 0 then
-            self:CallMethod("EmptyHint")
-            return false
-        end
-        -- While held, the (invisible) hit area of the button grows to cover the
-        -- whole ring, so letting go over a slot still counts as a click on us.
-        self:SetWidth(big)
-        self:SetHeight(big)
+    local ring = self:GetFrameRef("ring")
+    if ring:IsShown() then
+        ring:Hide()
+    elseif (self:GetAttribute("hh-n") or 0) == 0 then
+        self:CallMethod("EmptyHint")
+    else
         ring:Show()
-        return false
+        -- A long hold opens edit mode instead (touch has no right-click).
+        self:CallMethod("CheckLongPress")
     end
-
-    -- Release
-    self:SetWidth(small)
-    self:SetHeight(small)
-    if self:GetAttribute("hh-skipup") then
-        self:SetAttribute("hh-skipup", nil)
-        return false
-    end
-    if not ring:IsShown() then return false end
-
-    local fx, fy = ring:GetMousePosition()
-    if not fx or n == 0 then ring:Hide() return false end
-
-    local dx = (fx - 0.5) * ring:GetWidth()
-    local dy = (fy - 0.5) * ring:GetHeight()
-    local dead = self:GetAttribute("hh-deadzone") or 0
-    if dx * dx + dy * dy < dead * dead then
-        -- Let go in the middle (a tap): the ring stays open, tap a slot to use it.
-        -- A long hold there opens edit mode instead (touch has no right-click).
-        self:CallMethod("CenterRelease")
-        return false
-    end
-    ring:Hide()
-
-    -- Angle clockwise from 12 o'clock, 0 .. 2pi
-    local ang = math.atan2(dx, dy)
-    if ang < 0 then ang = ang + 2 * math.pi end
-    local k = floor(ang / (2 * math.pi / n) + 0.5) % n + 1
-    local idx = self:GetAttribute("hh-pos" .. k)
-    if not idx then return false end
-
-    local t = self:GetAttribute("hh-type" .. idx)
-    if not t then return false end
-    self:SetAttribute("type", t)
-    self:SetAttribute("spell", self:GetAttribute("hh-spell" .. idx))
-    self:SetAttribute("item", self:GetAttribute("hh-item" .. idx))
-    self:SetAttribute("macro", self:GetAttribute("hh-macro" .. idx))
-    return "LeftButton"
+    return false
 ]=]
 
 -- A tap on an open ring's slot: close the ring, then let the slot's own
@@ -362,13 +301,10 @@ function Ring:PositionRing()
     local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
     local cx = math.min(math.max(bx, edge), sw - edge)
     local cy = math.min(math.max(by, edge), sh - edge)
-    local size = 2 * (self.radius + S) + 240   -- big, so a long drag past the slots still counts
+    local size = 2 * (self.radius + S) + 80   -- a bit of margin: tapping just outside the slots closes the ring
     ring:ClearAllPoints()
     ring:SetSize(size, size)
     ring:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx, cy)
-    -- Held hit area: covers the ring even when the ring had to shift away from the button.
-    button:SetAttribute("hh-size", ButtonSize(self.index))
-    button:SetAttribute("hh-bigsize", math.ceil((size + 2 * edge) / s))
 end
 
 function Ring:RefreshSlotVisual(i)
@@ -395,7 +331,7 @@ function Ring:Layout()
     local S = math.floor(CFG.slotSize * scale + 0.5)
     self.slotSize = S
     local need = n * (S + CFG.slotGap * scale) / (2 * math.pi)
-    -- Keep the slots clear of the cancel zone in the middle.
+    -- Keep the slots clear of the ring button in the middle.
     self.radius = math.max(CFG.radius * scale, need, DeadZone(self.index) + S * 0.5 + 8)
     for i = 1, MAX_SLOTS do
         local slot = self.slots[i]
@@ -458,7 +394,13 @@ function Ring:PlaceButton()
     end
 end
 
--- Push the ring contents into the secure button's attributes. Out of combat only.
+-- Only listen for drags when dragging does something. Otherwise a finger that
+-- slides a little during a tap would start a drag, and WoW would drop the click.
+local function SetDraggable(button, on)
+    if on then button:RegisterForDrag("LeftButton") else button:RegisterForDrag() end
+end
+
+-- Push the ring contents into the secure slots' attributes. Out of combat only.
 function Ring:Apply()
     if InCombatLockdown() then
         self.pendingApply = true
@@ -478,23 +420,6 @@ function Ring:Apply()
     button:Show()
 
     local data, list = self:Slots(), self:Filled()
-    for i = 1, MAX_SLOTS do
-        local e = data[i]
-        local t, spell, item, macro
-        if e then
-            if e.kind == "spell" then t, spell = "spell", e.id
-            elseif e.kind == "item" then t, item = "item", "item:" .. e.id
-            elseif e.kind == "macro" then t, macro = "macro", e.name
-            end
-        end
-        button:SetAttribute("hh-type" .. i, t)
-        button:SetAttribute("hh-spell" .. i, spell)
-        button:SetAttribute("hh-item" .. i, item)
-        button:SetAttribute("hh-macro" .. i, macro)
-    end
-    for k = 1, MAX_SLOTS do
-        button:SetAttribute("hh-pos" .. k, list[k])
-    end
     -- Each slot is a secure button too, so an open ring can be used by tapping.
     for i = 1, MAX_SLOTS do
         local slot, e = self.slots[i], (not self.editing) and data[i] or nil
@@ -510,13 +435,14 @@ function Ring:Apply()
         slot:SetAttribute("item", item)
         slot:SetAttribute("macro", macro)
         slot:SetAttribute("hh-editing", self.editing or nil)
+        SetDraggable(slot, self.editing)
     end
     -- The closer would cover the ring button in edit mode, where you drag it.
     self.closer:SetShown(not self.editing)
     button:SetAttribute("hh-n", #list)
-    button:SetAttribute("hh-deadzone", DeadZone(self.index))
     button:SetAttribute("hh-editing", self.editing or nil)
     button:SetAttribute("hh-unlocked", unlocked or nil)
+    SetDraggable(button, unlocked or self.editing)
     button.icon:SetTexture(RingIcon(self.index))
     self:SizeButton()
     button.badge:SetText(#db > 1 and self.index or "")
@@ -643,12 +569,16 @@ function Ring:HoveredSlot()
     local s = self.frame:GetEffectiveScale()
     local cx, cy = self.frame:GetCenter()
     local dx, dy = x / s - cx, y / s - cy
-    local dead = DeadZone(self.index)
-    if dx * dx + dy * dy < dead * dead then return nil, true end
     local ang = math.atan2(dx, dy)
     if ang < 0 then ang = ang + 2 * math.pi end
     local k = math.floor(ang / (2 * math.pi / n) + 0.5) % n + 1
-    return self.shownOrder[k], false, k, n
+    -- Only light up what a tap would really hit.
+    local mid, half = (k - 1) * 2 * math.pi / n, (self.slotSize or CFG.slotSize) / 2
+    if math.abs(dx - self.radius * math.sin(mid)) > half
+        or math.abs(dy - self.radius * math.cos(mid)) > half then
+        return nil
+    end
+    return self.shownOrder[k], k, n
 end
 
 -- Glowing wedge from the centre out to the slot you're pointing at.
@@ -763,9 +693,9 @@ end
 function Ring:UpdateHover()
     local data = self:Slots()
     if not data then return end
-    local hovered, inDead, k, n = self:HoveredSlot()
-    if hovered == self.lastHovered and inDead == self.lastDead then return end
-    self.lastHovered, self.lastDead = hovered, inDead
+    local hovered, k, n = self:HoveredSlot()
+    if hovered == self.lastHovered then return end
+    self.lastHovered = hovered
     for i = 1, MAX_SLOTS do
         self.slots[i].glow:SetShown(i == hovered)
     end
@@ -775,10 +705,6 @@ function Ring:UpdateHover()
     elseif hovered then
         self.centerLabel:SetTextColor(1, 0.82, 0)
         self.centerLabel:SetText(EntryName(data[hovered]) or "")
-    elseif inDead and IsMouseButtonDown("LeftButton") then
-        -- Still holding in the middle: letting go here keeps the ring open.
-        self.centerLabel:SetTextColor(0.6, 0.6, 0.6)
-        self.centerLabel:SetText("Tap a slot")
     else
         self.centerLabel:SetText("")
     end
@@ -903,7 +829,6 @@ function Ring:BuildSlot(i)
     slot.count:SetPoint("BOTTOMRIGHT", -3, 3)
 
     slot:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    slot:RegisterForDrag("LeftButton")
     -- Edit mode only (insecure, runs before the secure click, which does nothing while editing).
     slot:SetScript("PreClick", function(self, mb)
         if not R.editing then return end
@@ -965,7 +890,7 @@ local function NewRing(index)
     local elapsed = 0
     visual:SetScript("OnShow", function()
         elapsed = CFG.throttle
-        R.lastHovered, R.lastDead = -1, nil   -- force a redraw
+        R.lastHovered = -1   -- force a redraw
         R:UpdateSlots()
         R:UpdateHover()
     end)
@@ -1076,7 +1001,7 @@ local function NewRing(index)
     R.doneBtn:SetText("Done")
     R.doneBtn:SetScript("OnClick", function() R:SetEditing(false) end)
 
-    -- The button you hold. Ring 1 keeps its old name so an existing key binding still works.
+    -- The ring button. Ring 1 keeps its old name so an existing key binding still works.
     local name = index == 1 and "HandheldHelperRingButton" or ("HandheldHelperRingButton" .. index)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
     R.button = button
@@ -1084,14 +1009,13 @@ local function NewRing(index)
     button.icon:SetTexture(RingIcon(index))
     button:SetFrameStrata("HIGH")
     button:SetMovable(true)
-    -- Pressed look (the button's own pushed texture would stretch with the hit area).
+    -- Pressed look.
     button:HookScript("OnMouseDown", function(self)
         self.icon:SetVertexColor(0.6, 0.6, 0.6)
         self.pressedAt = GetTime()
     end)
     button:HookScript("OnMouseUp", function(self) self.icon:SetVertexColor(1, 1, 1) end)
-    button:RegisterForClicks("AnyDown", "AnyUp")
-    button:RegisterForDrag("LeftButton")
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     -- Act on release no matter what the ActionButtonUseKeyDown setting is.
     button:SetAttribute("useOnKeyDown", false)
 
@@ -1116,8 +1040,10 @@ local function NewRing(index)
             Print(RingName(R.index) .. " is empty. Fill it after combat.")
         end
     end
-    function button:CenterRelease()
-        if self.pressedAt and GetTime() - self.pressedAt >= LONG_PRESS and not InCombatLockdown() then
+    function button:CheckLongPress()
+        local pressedAt = self.pressedAt
+        self.pressedAt = nil   -- a key binding never sets it, so don't reuse an old one
+        if pressedAt and GetTime() - pressedAt >= LONG_PRESS and not InCombatLockdown() then
             R:SetEditing(true)
         end
     end
@@ -1136,8 +1062,8 @@ local function NewRing(index)
         self.moving = nil
         self:StopMovingOrSizing()
         if InCombatLockdown() then return end
-        self:SetClampedToScreen(false)   -- must stay off: the held hit area is bigger than the screen edge allows
-        -- Save as an offset from the screen centre so the hit area grows evenly around it.
+        self:SetClampedToScreen(false)
+        -- Save as an offset from the screen centre.
         local x, y = self:GetCenter()
         local ux, uy = UIParent:GetCenter()
         local s = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
@@ -1153,8 +1079,8 @@ local function NewRing(index)
         if GetCursorInfo() and not InCombatLockdown() then R:SetEditing(true) end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText(RingName(R.index))
-        GameTooltip:AddLine("Hold, slide to a slot and let go to use it.", 1, 1, 1, true)
-        GameTooltip:AddLine("To edit: hold it for a second and let go without moving, or right-click.", 1, 1, 1, true)
+        GameTooltip:AddLine("Tap to open or close. Tap a slot to use it.", 1, 1, 1, true)
+        GameTooltip:AddLine("To edit: hold it for a second and let go, or right-click.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1368,5 +1294,5 @@ end)
 
 for i = 1, MAX_RINGS do
     local name = i == 1 and "HandheldHelperRingButton" or ("HandheldHelperRingButton" .. i)
-    _G["BINDING_NAME_CLICK " .. name .. ":LeftButton"] = "Radial ring " .. i .. " (hold)"
+    _G["BINDING_NAME_CLICK " .. name .. ":LeftButton"] = "Radial ring " .. i
 end

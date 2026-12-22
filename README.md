@@ -13,7 +13,7 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 - Uses Blizzard's own chat frame. No custom chat window.
 
 ### Radial rings
-- Up to **5 rings**, each with up to **10 slots** around its own button. **Tap** the button to open the ring and tap a slot to use it (works reliably on touch screens), or hold, slide to a slot and let go with a mouse.
+- Up to **5 rings**, each with up to **10 slots** around its own button. **Tap** the button to open the ring, tap a slot to use it, or tap the button again to close it. No swiping needed.
 - Drag spells from the spellbook, items from your bags, mounts and macros onto a ring, or turn on the experimental **Add to ring** option for the gamepad item menu (Y on a bag item).
 - Uses the art of Blizzard's own gamepad radial wheel when the game has it (can be turned off), with a highlight that follows the pointer.
 - Pick an icon for each ring, set its button size (40 to 112, default 64) and ring size (70% to 150%), and drag its button anywhere in edit mode.

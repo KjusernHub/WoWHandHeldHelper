@@ -1,8 +1,8 @@
--- Handheld Helper v0.5.0 - Settings page
+-- Handheld Helper v0.5.1 - Settings page
 --
 -- Esc > Options > AddOns > Handheld Helper (or /hh settings).
 -- Add, rename, pick an icon for, resize, edit, clear and remove radial rings.
--- (Button size = the button you hold; ring size = the slots and the circle.) Plain Blizzard widgets
+-- (Button size = the ring button; ring size = the slots and the circle.) Plain Blizzard widgets
 -- so it looks like the rest of the options window.
 
 local ADDON, ns = ...
@@ -230,10 +230,10 @@ local function Build()
     help:SetWidth(560)
     help:SetJustifyH("LEFT")
     help:SetText(
-        "Tap a ring button to open it, then tap a slot. With a mouse you can also hold, slide "
-        .. "to a slot and let go. Hold the button for a second without moving to edit the ring "
+        "Tap a ring button to open it, tap it again to close it. Tap a slot to use it. "
+        .. "Hold the button for a second and let go to edit the ring "
         .. "(or press Edit slots). Click the icon to change it. "
-        .. "Button size: the button you hold. Ring size: the slots and the circle. "
+        .. "Button size: the ring button. Ring size: the slots and the circle. "
         .. "Rings are saved per character.")
 
     panel:SetScript("OnShow", Refresh)
