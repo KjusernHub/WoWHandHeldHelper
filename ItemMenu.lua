@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.6 - "Add to ring" in the gamepad item menu
+-- Handheld Helper v0.5.0 - "Add to ring" in the gamepad item menu
 --
 -- With Blizzard's gamepad mode on, Y on an item in the bag opens a small
 -- "more actions" menu. Blizzard tags that menu "MORE_CONTEXT_ACTIONS", and

@@ -1,5 +1,5 @@
--- Handheld Helper v0.4.6 - Big chat
--- (Radial ring: Ring.lua, touch tooltips: TouchTips.lua, bag tidy: Bags.lua,
+-- Handheld Helper v0.5.0 - Big chat
+-- (Radial ring: Ring.lua, touch tooltips: TouchTips.lua,
 -- map zoom: Map.lua, "Add to ring" in the gamepad item menu: ItemMenu.lua,
 -- settings page: Settings.lua)
 -- Touch button that blows the chat up to a big, centered window with shortcut
@@ -355,17 +355,9 @@ SlashCmdList.HANDHELDHELPER = function(msg)
         if ns.Settings then ns.Settings.Open() end
     elseif msg == "tips" then
         if ns.Tips then ns.Tips.Toggle() end
-    elseif msg == "bagicons" then
-        if ns.Bags then
-            local on = ns.Bags.Toggle()
-            print("|cff33ff99Handheld Helper:|r bag icons in the combined bag are now " .. (on and "hidden." or "shown."))
-        end
-    elseif msg == "bagdebug" then
-        if ns.Bags then ns.Bags.Debug() end
     elseif msg == "help" then
         print("|cff33ff99Handheld Helper:|r /hh - toggle big chat, /hh settings - rings and settings, /hh tips - touch tooltips, "
             .. "/hh edit [n] - edit radial ring n, /hh addring - add a ring, "
-            .. "/hh bagicons - show/hide bag icons in the combined bag, "
             .. "/hh move - move the buttons, /hh reset - reset button positions, /hh clearring [n] - empty ring n")
     else
         HandheldHelper_ToggleChat()

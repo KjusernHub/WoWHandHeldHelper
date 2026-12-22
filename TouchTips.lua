@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.6 - Touch tooltips
+-- Handheld Helper v0.5.0 - Touch tooltips
 --
 -- Touch screens have no "hover", and tapping an action button, a buff or a
 -- bag item does something (casts, cancels, uses). So tooltips get their own

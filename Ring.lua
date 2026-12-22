@@ -1,8 +1,12 @@
--- Handheld Helper v0.4.6 - Radial rings
+-- Handheld Helper v0.5.0 - Radial rings
 --
--- Press and hold a ring button (touch, mouse or a key binding), slide onto a
--- slot and let go to use it. Let go on the button itself (or near the middle)
--- to cancel. Up to 10 slots per ring: spells, items, mounts, companions and
+-- Two ways to use a ring:
+--   * Tap the ring button: the ring stays open. Tap a slot to use it, or tap
+--     anywhere else on the ring (or the button again) to close it. This is the
+--     reliable way on a touch screen: Windows often turns a finger swipe into
+--     scrolling instead of a mouse drag, so WoW never sees the slide.
+--   * Press and hold (mouse or a key binding), slide onto a slot and let go.
+--     Let go in the middle to keep the ring open instead. Up to 10 slots per ring: spells, items, mounts, companions and
 -- macros. You can have up to 5 rings, each with its own button.
 --
 -- How it stays combat-safe:
@@ -276,17 +280,18 @@ local SNIPPET = [=[
     if not ring:IsShown() then return false end
 
     local fx, fy = ring:GetMousePosition()
-    ring:Hide()
-    if not fx or n == 0 then return false end
+    if not fx or n == 0 then ring:Hide() return false end
 
     local dx = (fx - 0.5) * ring:GetWidth()
     local dy = (fy - 0.5) * ring:GetHeight()
     local dead = self:GetAttribute("hh-deadzone") or 0
     if dx * dx + dy * dy < dead * dead then
-        -- Let go in the middle = cancel. A long hold there opens edit mode (touch has no right-click).
+        -- Let go in the middle (a tap): the ring stays open, tap a slot to use it.
+        -- A long hold there opens edit mode instead (touch has no right-click).
         self:CallMethod("CenterRelease")
         return false
     end
+    ring:Hide()
 
     -- Angle clockwise from 12 o'clock, 0 .. 2pi
     local ang = math.atan2(dx, dy)
@@ -302,6 +307,21 @@ local SNIPPET = [=[
     self:SetAttribute("item", self:GetAttribute("hh-item" .. idx))
     self:SetAttribute("macro", self:GetAttribute("hh-macro" .. idx))
     return "LeftButton"
+]=]
+
+-- A tap on an open ring's slot: close the ring, then let the slot's own
+-- secure action run. In edit mode the slot does nothing (drag and drop instead).
+local SLOT_SNIPPET = [=[
+    if self:GetAttribute("hh-editing") then return false end
+    local ring = self:GetFrameRef("ring")
+    if ring then ring:Hide() end
+]=]
+
+-- A tap on the open ring anywhere but a slot closes it.
+local CLOSER_SNIPPET = [=[
+    local ring = self:GetFrameRef("ring")
+    if ring then ring:Hide() end
+    return false
 ]=]
 
 local header   -- one secure header wraps all ring buttons
@@ -397,6 +417,7 @@ function Ring:Layout()
     end
     self:PositionRing()
     self:PlaceEditPanel()
+    self:LayoutWheel(self.editing and 0 or n)
 end
 
 -- Edit controls go above or below the ring, wherever there's more room.
@@ -474,6 +495,24 @@ function Ring:Apply()
     for k = 1, MAX_SLOTS do
         button:SetAttribute("hh-pos" .. k, list[k])
     end
+    -- Each slot is a secure button too, so an open ring can be used by tapping.
+    for i = 1, MAX_SLOTS do
+        local slot, e = self.slots[i], (not self.editing) and data[i] or nil
+        local t, spell, item, macro
+        if e then
+            if e.kind == "spell" then t, spell = "spell", e.id
+            elseif e.kind == "item" then t, item = "item", "item:" .. e.id
+            elseif e.kind == "macro" then t, macro = "macro", e.name
+            end
+        end
+        slot:SetAttribute("type", t)
+        slot:SetAttribute("spell", spell)
+        slot:SetAttribute("item", item)
+        slot:SetAttribute("macro", macro)
+        slot:SetAttribute("hh-editing", self.editing or nil)
+    end
+    -- The closer would cover the ring button in edit mode, where you drag it.
+    self.closer:SetShown(not self.editing)
     button:SetAttribute("hh-n", #list)
     button:SetAttribute("hh-deadzone", DeadZone(self.index))
     button:SetAttribute("hh-editing", self.editing or nil)
@@ -617,9 +656,27 @@ end
 -- falls back to a rotated beam on clients without that.
 local UL, LL, UR, LR = 1, 2, 3, 4
 function Ring:UpdateBeam(k, n)
-    local beam = self.beam
-    if not k then beam:Hide() return end
+    local beam, w = self.beam, self.wheel
+    if not k then
+        beam:Hide(); w.sel:Hide(); w.pointer:Hide()
+        return
+    end
     local ang = (k - 1) * 2 * math.pi / n
+    if self.wheelScale then
+        -- Blizzard angles go counter-clockwise from 3 o'clock; ours clockwise from 12.
+        local b = math.pi / 2 - ang
+        if self.wedgeAtlas then
+            beam:Hide()
+            local off = 20 * self.wheelScale
+            w.sel:ClearAllPoints()
+            w.sel:SetPoint("CENTER", self.visual, "CENTER", math.cos(b) * off, math.sin(b) * off)
+            w.sel:SetRotation(b)
+            w.sel:Show()
+        end
+        w.pointer:SetRotation(b)
+        w.pointer:Show()
+        if self.wedgeAtlas then return end
+    end
     local dxu, dyu = math.sin(ang), math.cos(ang)   -- outwards
     local px, py = dyu, -dxu                         -- sideways
     local S = self.slotSize or CFG.slotSize
@@ -642,6 +699,57 @@ function Ring:UpdateBeam(k, n)
         beam:SetRotation(-ang)
     end
     beam:Show()
+end
+
+---------------------------------------------------------------------------
+-- Blizzard's own radial wheel art (the gamepad wheel used for stances etc.),
+-- when the client has it. Falls back to our gold wedge when it doesn't.
+---------------------------------------------------------------------------
+local BLIZZ_WHEEL_SIZE = 375   -- the size Blizzard's wheel art is drawn for
+
+local function HasAtlas(name)
+    return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) ~= nil
+end
+
+local function UseBlizzardWheel()
+    return HandheldHelperDB and HandheldHelperDB.blizzardWheel ~= false and HasAtlas("Radial_Wheel_BG")
+end
+
+-- Size an atlas texture relative to its own size, scaled to our wheel.
+local function SetScaledAtlas(tex, atlas, scale)
+    local info = C_Texture.GetAtlasInfo(atlas)
+    tex:SetAtlas(atlas)
+    tex:SetSize((info and info.width or 64) * scale, (info and info.height or 64) * scale)
+end
+
+function Ring:LayoutWheel(n)
+    local w = self.wheel
+    if not UseBlizzardWheel() or n == 0 then
+        w.bg:Hide(); w.frame:Hide(); w.sel:Hide(); w.pointer:Hide()
+        self.wheelScale, self.wedgeAtlas = nil, nil
+        return
+    end
+    local S = self.slotSize or CFG.slotSize
+    local D = 2 * (self.radius + S * 0.5 + 12)
+    local scale = D / BLIZZ_WHEEL_SIZE
+    self.wheelScale = scale
+    SetScaledAtlas(w.bg, "Radial_Wheel_BG", scale)
+    w.bg:Show()
+    local frameAtlas = ("Radial_Wheel_Frame_Count_%d"):format(n)
+    if HasAtlas(frameAtlas) then
+        SetScaledAtlas(w.frame, frameAtlas, scale)
+        w.frame:Show()
+    else
+        w.frame:Hide()
+    end
+    local wedge = ("Radial_Wheel_Select_Wedge_Count_%d"):format(n)
+    self.wedgeAtlas = HasAtlas(wedge) and wedge or nil
+    if self.wedgeAtlas then SetScaledAtlas(w.sel, wedge, scale) end
+    if HasAtlas("Radial_Wheel_Select_Pointer") then
+        SetScaledAtlas(w.pointer, "Radial_Wheel_Select_Pointer", scale)
+    end
+    w.sel:Hide()
+    w.pointer:Hide()
 end
 
 local function FormatCooldown(sec)
@@ -667,9 +775,10 @@ function Ring:UpdateHover()
     elseif hovered then
         self.centerLabel:SetTextColor(1, 0.82, 0)
         self.centerLabel:SetText(EntryName(data[hovered]) or "")
-    elseif inDead then
+    elseif inDead and IsMouseButtonDown("LeftButton") then
+        -- Still holding in the middle: letting go here keeps the ring open.
         self.centerLabel:SetTextColor(0.6, 0.6, 0.6)
-        self.centerLabel:SetText("Cancel")
+        self.centerLabel:SetText("Tap a slot")
     else
         self.centerLabel:SetText("")
     end
@@ -761,10 +870,14 @@ end
 
 function Ring:BuildSlot(i)
     local R = self
-    local slot = CreateFrame("Button", nil, self.visual)
+    -- Secure, and a child of the secure ring frame, so tapping it can cast in combat.
+    local slot = CreateFrame("Button", nil, self.frame, "SecureActionButtonTemplate")
     slot.index = i
     StyleAsActionButton(slot, CFG.slotSize)
-    slot:SetFrameLevel(self.visual:GetFrameLevel() + 2)
+    slot:SetFrameLevel(self.visual:GetFrameLevel() + 4)
+    slot:SetAttribute("useOnKeyDown", false)
+    SecureHandlerSetFrameRef(slot, "ring", self.frame)
+    SecureHandlerWrapScript(slot, "OnClick", header, SLOT_SNIPPET)
 
     slot.glow = slot:CreateTexture(nil, "OVERLAY")
     slot.glow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
@@ -791,7 +904,8 @@ function Ring:BuildSlot(i)
 
     slot:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     slot:RegisterForDrag("LeftButton")
-    slot:SetScript("OnClick", function(self, mb)
+    -- Edit mode only (insecure, runs before the secure click, which does nothing while editing).
+    slot:SetScript("PreClick", function(self, mb)
         if not R.editing then return end
         if mb == "RightButton" then
             if InCombatLockdown() then return end
@@ -867,6 +981,25 @@ local function NewRing(index)
             R:Apply()
         end
     end)
+
+    -- Blizzard wheel art (shown only when the client has it, see LayoutWheel).
+    R.wheel = {}
+    R.wheel.bg = visual:CreateTexture(nil, "BACKGROUND")
+    R.wheel.bg:SetPoint("CENTER")
+    R.wheel.frame = visual:CreateTexture(nil, "BORDER")
+    R.wheel.frame:SetPoint("CENTER")
+    R.wheel.sel = visual:CreateTexture(nil, "ARTWORK")
+    R.wheel.pointer = visual:CreateTexture(nil, "OVERLAY")
+    R.wheel.pointer:SetPoint("CENTER")
+    for _, t in pairs(R.wheel) do t:Hide() end
+
+    -- Tap anywhere on the open ring except a slot: close it. Sits under the slots.
+    R.closer = CreateFrame("Button", nil, frame, "SecureActionButtonTemplate")
+    R.closer:SetAllPoints()
+    R.closer:SetFrameLevel(visual:GetFrameLevel() + 1)
+    R.closer:RegisterForClicks("AnyUp")
+    SecureHandlerSetFrameRef(R.closer, "ring", frame)
+    SecureHandlerWrapScript(R.closer, "OnClick", header, CLOSER_SNIPPET)
 
     R.beam = visual:CreateTexture(nil, "ARTWORK")
     R.beam:SetTexture("Interface\\Buttons\\WHITE8X8")
@@ -1048,6 +1181,7 @@ end
 ns.Ring = { MAX_RINGS = MAX_RINGS, MAX_SLOTS = MAX_SLOTS }
 
 function ns.Ring.Count() return db and #db or 0 end
+function ns.Ring.Refresh() if db then ApplyAll() end end
 function ns.Ring.Name(i) return RingName(i) end
 function ns.Ring.Icon(i) return RingIcon(i) end
 function ns.Ring.ButtonSize(i) return ButtonSize(i) end

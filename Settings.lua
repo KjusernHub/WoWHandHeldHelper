@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.6 - Settings page
+-- Handheld Helper v0.5.0 - Settings page
 --
 -- Esc > Options > AddOns > Handheld Helper (or /hh settings).
 -- Add, rename, pick an icon for, resize, edit, clear and remove radial rings.
@@ -207,10 +207,11 @@ local function Build()
             HandheldHelperDB.itemMenu = on or nil
             print(PREFIX .. "type /reload (or log out and in) for this to take effect.")
         end)
-    local c2 = Check(c1, "Hide bag icons in the combined bag (gamepad mode). Experimental.",
-        function() return HandheldHelperDB.hideBagIcons end,
+    local c2 = Check(c1, "Use Blizzard's gamepad wheel look for the rings (when the game has it).",
+        function() return HandheldHelperDB.blizzardWheel ~= false end,
         function(on)
-            if ns.Bags and (HandheldHelperDB.hideBagIcons == true) ~= on then ns.Bags.Toggle() end
+            HandheldHelperDB.blizzardWheel = on
+            if ns.Ring and ns.Ring.Refresh then ns.Ring.Refresh() end
         end)
     local c3 = Check(c2, "Show Lua errors on screen (handy for testing; screenshot them for me).",
         function() return GetCVar and GetCVar("scriptErrors") == "1" end,
@@ -229,8 +230,9 @@ local function Build()
     help:SetWidth(560)
     help:SetJustifyH("LEFT")
     help:SetText(
-        "Hold a ring button, slide to a slot and let go. Hold it for a second and let go "
-        .. "without moving to edit the ring (or press Edit slots). Click the icon to change it. "
+        "Tap a ring button to open it, then tap a slot. With a mouse you can also hold, slide "
+        .. "to a slot and let go. Hold the button for a second without moving to edit the ring "
+        .. "(or press Edit slots). Click the icon to change it. "
         .. "Button size: the button you hold. Ring size: the slots and the circle. "
         .. "Rings are saved per character.")
 
