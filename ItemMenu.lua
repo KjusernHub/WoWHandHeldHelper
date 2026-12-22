@@ -1,4 +1,4 @@
--- Handheld Helper v0.4.2 - "Add to ring" in the gamepad item menu
+-- Handheld Helper v0.5.1 - "Add to ring" in the gamepad item menu
 --
 -- With Blizzard's gamepad mode on, Y on an item in the bag opens a small
 -- "more actions" menu. Blizzard tags that menu "MORE_CONTEXT_ACTIONS", and
@@ -41,6 +41,9 @@ local function EntryForOwner(owner)
 end
 
 local function AddRingLines(owner, rootDescription)
+    -- Opt-in (Settings): adding lines to Blizzard's gamepad menu may upset its
+    -- focus handling, which is what the first in-game test hinted at.
+    if not (HandheldHelperDB and HandheldHelperDB.itemMenu) then return end
     local entry = EntryForOwner(owner)
     if not entry then return end
     local count = ns.Ring.Count()
@@ -61,10 +64,16 @@ local function AddRingLines(owner, rootDescription)
     end
 end
 
-if Menu and Menu.ModifyMenu then
+-- Only hooked when turned on in settings (takes effect after /reload), so
+-- with it off we don't touch Blizzard's menu at all.
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:SetScript("OnEvent", function()
+    if not (HandheldHelperDB and HandheldHelperDB.itemMenu) then return end
+    if not (Menu and Menu.ModifyMenu) then return end
     Menu.ModifyMenu("MORE_CONTEXT_ACTIONS", function(owner, rootDescription)
-        -- Never let a mistake here break Blizzard's menu, but still report it to BugSack.
+        -- Never let a mistake here break Blizzard's menu, but still report it.
         local ok, err = pcall(AddRingLines, owner, rootDescription)
         if not ok then geterrorhandler()(err) end
     end)
-end
+end)

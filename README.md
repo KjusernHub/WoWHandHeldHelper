@@ -13,9 +13,10 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 - Uses Blizzard's own chat frame. No custom chat window.
 
 ### Radial rings
-- Up to **5 rings**, each with up to **10 slots** around its own button. Hold the button, move your finger or pointer to a slot and let go to use it.
-- Drag spells from the spellbook, items from your bags, mounts and macros onto a ring, or use **Add to ring** from the gamepad item menu (Y on a bag item).
-- Pick an icon for each ring, and drag its button anywhere in edit mode.
+- Up to **5 rings**, each with up to **10 slots** around its own button. **Tap** the button to open the ring, tap a slot to use it, or tap the button again to close it. No swiping needed.
+- Drag spells from the spellbook, items from your bags, mounts and macros onto a ring, or turn on the experimental **Add to ring** option for the gamepad item menu (Y on a bag item).
+- Uses the art of Blizzard's own gamepad radial wheel when the game has it (can be turned off), with a highlight that follows the pointer.
+- Pick an icon for each ring, set its button size (40 to 112, default 64) and ring size (70% to 150%), and drag its button anywhere in edit mode.
 - Big, easy-to-read cooldown numbers and item counts.
 - Built on Blizzard's secure action buttons, so the rings work in combat. They can only be edited out of combat.
 - Ring contents are saved per character.
@@ -23,8 +24,7 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 ### Touch tooltips
 - A **?** button turns on a tooltip mode: hold anything (action bar, buffs, spellbook, bag items) to see a large tooltip without using it. Tap **?** or press Escape to turn it off.
 
-### Bags and map
-- Hides the bag icons in the combined bag so gamepad navigation only lands on items (`/hh bagicons` toggles this).
+### Map
 - **+** and **-** zoom buttons on the world map, with one-finger dragging while zoomed in.
 
 ## Commands
@@ -32,20 +32,20 @@ It works alongside Blizzard's own gamepad mode. It does not replace it, it does 
 | Command | What it does |
 | --- | --- |
 | `/hh` | Toggle big chat |
-| `/hh settings` | Open settings (rings, names, icons). Also under Options > AddOns |
+| `/hh settings` | Open settings (rings, names, icons, button and ring size). Also under Options > AddOns |
 | `/hh edit [n]` | Edit ring n (or right-click a ring button) |
 | `/hh addring` | Add another ring |
 | `/hh clearring [n]` | Empty ring n |
 | `/hh tips` | Toggle touch tooltips |
-| `/hh bagicons` | Show or hide bag icons in the combined bag |
-| `/hh unlock` / `/hh lock` | Move the buttons |
+| `/hh move` | Move all buttons (same as Settings > Move buttons) |
 | `/hh reset` | Reset button positions |
 | `/hh help` | List commands |
 
 Optional key bindings are available under **Key Bindings > Handheld Helper**. The addon never sets bindings for you.
 
 ## Known limitations
-- Picking a ring slot uses the pointer or touch position. Selecting slots with the gamepad stick alone is not supported yet.
+- Rings are made for touch and mouse. Selecting slots with the gamepad stick alone is not supported.
+- WoW has no touch API for addons: Windows turns taps into mouse clicks, but a fast swipe may become scrolling, so the rings use tap, tap.
 - Two-finger pinch zoom on the map only works if Windows turns it into Ctrl+scroll; the +/- buttons always work.
 
 ## Installation

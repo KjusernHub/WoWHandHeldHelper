@@ -1,13 +1,14 @@
--- Handheld Helper v0.4.2 - Settings page
+-- Handheld Helper v0.5.1 - Settings page
 --
 -- Esc > Options > AddOns > Handheld Helper (or /hh settings).
--- Add, rename, pick an icon for, edit, clear and remove radial rings. Plain Blizzard widgets
+-- Add, rename, pick an icon for, resize, edit, clear and remove radial rings.
+-- (Button size = the ring button; ring size = the slots and the circle.) Plain Blizzard widgets
 -- so it looks like the rest of the options window.
 
 local ADDON, ns = ...
 
 local PREFIX = "|cff33ff99Handheld Helper:|r "
-local ROW_HEIGHT = 44
+local ROW_HEIGHT = 84   -- two lines per ring
 
 local panel, category
 local rows = {}
@@ -42,6 +43,8 @@ local function Refresh()
         if i <= count then
             if not row.name:HasFocus() then row.name:SetText(ns.Ring.Name(i)) end
             row.icon.tex:SetTexture(ns.Ring.Icon(i))
+            row.sizeText:SetText(ns.Ring.ButtonSize(i))
+            row.scaleText:SetText(string.format("%d%%", math.floor(ns.Ring.RingScale(i) * 100 + 0.5)))
             row.remove:SetEnabled(count > 1)
             row:Show()
         else
@@ -71,7 +74,7 @@ local function BuildRow(i)
     end
 
     local num = row:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    num:SetPoint("LEFT", 0, 0)
+    num:SetPoint("TOPLEFT", 0, -8)
     num:SetWidth(24)
     num:SetText(i .. ".")
 
@@ -128,6 +131,29 @@ local function BuildRow(i)
     end)
     row.remove:SetPoint("LEFT", row.clear, "RIGHT", 8, 0)
 
+    -- Second line: button size.
+    local sizeLabel = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    sizeLabel:SetPoint("TOPLEFT", name, "BOTTOMLEFT", -4, -14)
+    sizeLabel:SetText("Button size")
+    local smaller = MakeButton(row, "-", 40, function() ns.Ring.ChangeButtonSize(i, -8) end)
+    smaller:SetPoint("LEFT", sizeLabel, "RIGHT", 12, 0)
+    row.sizeText = row:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    row.sizeText:SetPoint("LEFT", smaller, "RIGHT", 6, 0)
+    row.sizeText:SetWidth(44)
+    local bigger = MakeButton(row, "+", 40, function() ns.Ring.ChangeButtonSize(i, 8) end)
+    bigger:SetPoint("LEFT", row.sizeText, "RIGHT", 6, 0)
+
+    local scaleLabel = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    scaleLabel:SetPoint("LEFT", bigger, "RIGHT", 28, 0)
+    scaleLabel:SetText("Ring size")
+    local scaleDown = MakeButton(row, "-", 40, function() ns.Ring.ChangeRingScale(i, -0.1) end)
+    scaleDown:SetPoint("LEFT", scaleLabel, "RIGHT", 12, 0)
+    row.scaleText = row:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    row.scaleText:SetPoint("LEFT", scaleDown, "RIGHT", 6, 0)
+    row.scaleText:SetWidth(56)
+    local scaleUp = MakeButton(row, "+", 40, function() ns.Ring.ChangeRingScale(i, 0.1) end)
+    scaleUp:SetPoint("LEFT", row.scaleText, "RIGHT", 6, 0)
+
     rows[i] = row
 end
 
@@ -145,8 +171,54 @@ local function Build()
     sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
     sub:SetText("Version " .. (version or "?"))
 
+    -- General: move all buttons, and the experimental gamepad bits.
+    local move = MakeButton(panel, "Move buttons", 160, function()
+        if InCombatLockdown() then
+            print(PREFIX .. "can't move buttons in combat.")
+            return
+        end
+        CloseOptions()
+        if ns.SetButtonsUnlocked then ns.SetButtonsUnlocked(true) end
+    end)
+    move:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -16)
+    local reset = MakeButton(panel, "Reset positions", 160, function()
+        if ns.ResetButtons then ns.ResetButtons() end
+    end)
+    reset:SetPoint("LEFT", move, "RIGHT", 10, 0)
+
+    local function Check(anchor, label, get, set)
+        local cb = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+        cb:SetSize(32, 32)
+        cb:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -8)
+        local text = rawget(cb, "Text") or rawget(cb, "text")
+        if type(text) ~= "table" then
+            text = cb:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            text:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+        end
+        text:SetFontObject(GameFontHighlight)
+        text:SetText(label)
+        cb:SetScript("OnShow", function(self) self:SetChecked(get() and true or false) end)
+        cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
+        return cb
+    end
+    local c1 = Check(move, "Add to ring in the gamepad item menu (Y on a bag item). Experimental, needs /reload.",
+        function() return HandheldHelperDB.itemMenu end,
+        function(on)
+            HandheldHelperDB.itemMenu = on or nil
+            print(PREFIX .. "type /reload (or log out and in) for this to take effect.")
+        end)
+    local c2 = Check(c1, "Use Blizzard's gamepad wheel look for the rings (when the game has it).",
+        function() return HandheldHelperDB.blizzardWheel ~= false end,
+        function(on)
+            HandheldHelperDB.blizzardWheel = on
+            if ns.Ring and ns.Ring.Refresh then ns.Ring.Refresh() end
+        end)
+    local c3 = Check(c2, "Show Lua errors on screen (handy for testing; screenshot them for me).",
+        function() return GetCVar and GetCVar("scriptErrors") == "1" end,
+        function(on) if SetCVar then SetCVar("scriptErrors", on and "1" or "0") end end)
+
     panel.ringsHeader = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    panel.ringsHeader:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -20)
+    panel.ringsHeader:SetPoint("TOPLEFT", c3, "BOTTOMLEFT", 0, -20)
     panel.ringsHeader:SetText("Radial rings")
 
     for i = 1, ns.Ring.MAX_RINGS do BuildRow(i) end
@@ -158,13 +230,11 @@ local function Build()
     help:SetWidth(560)
     help:SetJustifyH("LEFT")
     help:SetText(
-        "Each ring gets its own button on screen. Hold it, slide to a slot and let go.\n\n"
-        .. "Click the icon next to a name to pick a new icon for that ring's button.\n\n"
-        .. "To fill a ring: press Edit slots and drag spells, items, mounts or macros onto it. "
-        .. "With a controller, press Y on an item in your bags and pick \"Add to ...\".\n\n"
-        .. "Rings are saved per character. To move a ring button, open Edit slots and drag the button, "
-        .. "or use /hh unlock and /hh lock to move all buttons. "
-        .. "Key bindings: Key Bindings > Handheld Helper.")
+        "Tap a ring button to open it, tap it again to close it. Tap a slot to use it. "
+        .. "Hold the button for a second and let go to edit the ring "
+        .. "(or press Edit slots). Click the icon to change it. "
+        .. "Button size: the ring button. Ring size: the slots and the circle. "
+        .. "Rings are saved per character.")
 
     panel:SetScript("OnShow", Refresh)
 
